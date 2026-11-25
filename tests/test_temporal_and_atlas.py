@@ -38,6 +38,10 @@ class _FakeBus:
         self.published.append((channel, payload))
         return 1
 
+    async def publish_proactive_alert(self, payload: dict[str, Any]) -> str:
+        self.published.append((CH_PROACTIVE_ALERTS, payload))
+        return f"mock-{len(self.published)}"
+
 
 class _FakeStorageForWatcher:
     def __init__(self) -> None:
@@ -63,7 +67,7 @@ def test_system_atlas_live_machine_tree_and_ripgrep():
     assert tree["total_found"] > 0
     assert any("core" in e for e in tree["entries"])
 
-    search = atlas.search_codebase("ModelRouter", root=str(ROOT), file_glob="*.py", max_matches=15)
+    search = atlas.search_codebase("class ModelRouter", root=str(ROOT), file_glob="*.py", max_matches=15)
     assert search["success"] is True
     assert search["total_matches"] >= 1
     assert any("model_router.py" in m["file"] for m in search["matches"])

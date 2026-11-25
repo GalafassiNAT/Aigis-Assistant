@@ -22,13 +22,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from dotenv import load_dotenv
 from loguru import logger
 
-from core.bus import EventBus
+from core.bus import (
+    STREAM_ASYNC_JOBS,
+    STREAM_MOBILE_EVENTS,
+    EventBus,
+)
 from core.proactive_hub import ProactiveLifeHub
+from core.temporal_state import TemporalStateLedger
 from core.workspace_hub import WorkspaceHub
 from memory.storage import MemoryStorage
 from memory.worker import process_timeline_batch
 from perception.activity_watcher import ActivityWatcher
 from perception.system_atlas import SystemAtlas
+from perception.vision_service import VisionService
 
 load_dotenv()
 
@@ -101,12 +107,48 @@ class AigisCoreDaemon:
             except Exception as e:
                 logger.debug(f"[AigisDaemon] Erro no ciclo cognitivo: {e}")
 
+    async def _handle_mobile_event(self, payload: dict) -> None:
+        source = str(payload.get("source") or "mobile")
+        category = str(payload.get("category") or "geral")
+        project = str(payload.get("project") or source)
+        label = str(payload.get("label") or payload.get("note") or project)
+        is_productive = bool(payload.get("is_productive", True))
+        duration_seconds = int(payload.get("duration_seconds") or 0)
+        await self.watcher.record_external_activity(
+            source=source,
+            category=category,
+            project=project,
+            label=label,
+            is_productive=is_productive,
+            duration_seconds=duration_seconds,
+        )
+        TemporalStateLedger.get_instance().invalidate_cache()
+        logger.info(f"[AigisDaemon] Evento mobile absorvido ({source}): {label}")
+
+    async def _handle_async_job(self, payload: dict) -> None:
+        job_type = str(payload.get("type") or "").strip().lower()
+        if job_type == "atlas_refresh":
+            await self.atlas.refresh_redis_atlas()
+            await self.workspace_hub.update_workspace_state()
+        elif job_type == "cognitive_reflection":
+            await process_timeline_batch()
+        elif job_type == "vision_analyze" and payload.get("path"):
+            await VisionService.get_instance().analyze_image(
+                payload["path"],
+                question=payload.get("question"),
+                prefer_fallback=bool(payload.get("use_fallback", False)),
+            )
+        else:
+            logger.debug(f"[AigisDaemon] Job assíncrono ignorado/desconhecido: {job_type}")
+
     def request_stop(self) -> None:
         self._stop_event.set()
 
     async def run(self) -> None:
         await self.storage.ensure_temporal_tables()
-        logger.info(f"[AigisDaemon] Iniciado (PID={os.getpid()}, 0% GPU).")
+        logger.info(
+            f"[AigisDaemon] Iniciado (PID={os.getpid()}, provider={self.watcher.provider.name}, 0% GPU)."
+        )
 
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -115,12 +157,28 @@ class AigisCoreDaemon:
             except NotImplementedError:
                 pass
 
+        consumer_name = f"daemon-{os.getpid()}"
+        stream_mobile_task = await self.bus.subscribe_stream(
+            STREAM_MOBILE_EVENTS,
+            group="core_daemon",
+            consumer=consumer_name,
+            callback=self._handle_mobile_event,
+        )
+        stream_jobs_task = await self.bus.subscribe_stream(
+            STREAM_ASYNC_JOBS,
+            group="core_daemon",
+            consumer=consumer_name,
+            callback=self._handle_async_job,
+        )
+
         self._tasks = [
             asyncio.create_task(self._renew_lease_loop(), name="daemon_lease"),
             asyncio.create_task(self.watcher.run_forever(), name="activity_watcher"),
             asyncio.create_task(self._atlas_workspace_loop(), name="atlas_workspace"),
             asyncio.create_task(self._proactive_loop(), name="proactive_hub"),
             asyncio.create_task(self._cognitive_loop(), name="cognitive_worker"),
+            stream_mobile_task,
+            stream_jobs_task,
         ]
 
         try:

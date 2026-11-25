@@ -18,7 +18,7 @@ if sys.platform == "win32":
 import discord
 from dotenv import load_dotenv
 
-from core.bus import CH_DISCORD_EVENTS, CH_PROACTIVE_ALERTS, EventBus
+from core.bus import CH_DISCORD_EVENTS, STREAM_PROACTIVE_ALERTS, EventBus
 from core.client import chat, load_system_prompt
 from core.context import ContextManager, UserContext
 from core.discord_hub import DiscordHub
@@ -190,7 +190,12 @@ async def on_ready():
             if chan and content:
                 await chan.send(content)
 
-    await bus.subscribe(CH_PROACTIVE_ALERTS, _handle_proactive_event)
+    await bus.subscribe_stream(
+        STREAM_PROACTIVE_ALERTS,
+        group="discord_bot",
+        consumer=f"discord-{os.getpid()}",
+        callback=_handle_proactive_event,
+    )
 
     # 4. Worker contínuo de checagem de lembretes, emails, iniciativas e desvio de foco (roda a cada 60s em background)
     async def _is_external_core_daemon_active() -> bool:

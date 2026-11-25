@@ -16,11 +16,11 @@ flowchart TD
         CLI[Terminal CLI / Dev]
     end
 
-    subgraph Bus ["2. Barramento de Tempo Real & Sincronização"]
-        REDIS[(Redis 7: Pub/Sub & Estado Efêmero)]
+    subgraph Bus ["2. Barramento Híbrido (Pub/Sub Efêmero + Redis Streams Duráveis)"]
+        REDIS[(Redis 7: Pub/Sub + Streams XACK/DLQ)]
         VA <--> REDIS
         DB <--> REDIS
-        PH[Proactive Life Hub] <--> REDIS
+        PH[Proactive Life Hub] -->|stream:proactive_alerts| REDIS
     end
 
     subgraph Timeline ["3. Linha do Tempo Unificada"]
@@ -44,7 +44,7 @@ flowchart TD
         DISC -->|Anexo Imagem| VS[VisionService: RapidOCR CPU]
         Tools -->|inspect_screen / analyze_image| VS
         VS -->|Grim Efêmero + Hyprctl| Screen[Tela Linux / Hyprland]
-        AW[ActivityWatcher: Hyprland IPC] --> REDIS
+        AW[ActivityWatcher: WindowFocusProvider Multi-OS] --> REDIS
         AW --> PG_ACT[(Postgres: activity_sessions & task_ledger)]
         SA[SystemAtlas: fd / rg / psutil / Docker] --> Tools
         LEDGER[TemporalStateLedger: Passado / Presente / Futuro] -. "~120 tokens" .-> Ctx
@@ -102,8 +102,10 @@ flowchart TD
 - **Propósito:** Garante coerência contínua entre voz no PC e Discord (`shared_timeline`) e alimenta o `TemporalStateLedger` — contrato central que compila **Passado** (sessões agregadas e tarefas concluídas), **Presente** (janela/projeto em foco via Redis/Hyprland, contexto mobile, tarefas ativas e RAM/VRAM) e **Futuro** (`task_ledger` pendente e `daily_briefing`) com cache TTL de 15s (`~0.001ms` em hit).
 - **Histórico Estruturado & Sanitização:** Grava chamadas e resultados de ferramentas em metadados JSON, permitindo continuidade de comandos entre múltiplos turnos, e filtra afirmações não verificadas para evitar contaminação de contexto.
 
-### 2.4. Hub Proativo de Vida & Barramento (`core/proactive_hub.py` & `core/bus.py`)
-- **Barramento de Mensagens Redis Pub/Sub:** Sincronização instantânea (<1ms) de eventos entre o processo do Discord, o processo de voz no PC e daemons de background.
+### 2.4. Hub Proativo de Vida & Barramento Híbrido (`core/proactive_hub.py` & `core/bus.py`)
+- **Mensageria Híbrida no Redis 7 (0 MB Extras):**
+  - **Pub/Sub Efêmero (*at-most-once*):** presença em tempo real (`aigis:state`, `aigis:voice`, `aigis:discord`).
+  - **Redis Streams Duráveis (*at-least-once* com Consumer Groups, `XACK`, `XAUTOCLAIM` e Dead-Letter `stream:dead_letter`):** garante entrega confiável e recuperação offline em `stream:proactive_alerts` (consumido pelo Discord Bot), `stream:jobs` (fila assíncrona) e `stream:mobile_events` (Tailscale/mobile).
 - **Lembretes Antecipados de Agenda:** Monitoramento a cada 60s disparando alertas no Discord 15 a 30 minutos antes do início de compromissos com menção do usuário.
 - **Triagem Inteligente de Gmail:**
   - Descarte rigoroso de newsletters e marketing via cabeçalhos RFC (`List-Unsubscribe`, `List-Id`) e detecção heurística de remetentes de disparos automatizados.
@@ -156,7 +158,7 @@ flowchart TD
 ### 2.10. Córtex Visual & Atlas de Sistema (`perception/`)
 - **Córtex Visual Modular (`perception/vision_service.py`):** OCR em CPU/RAM (`RapidOCR`, 0% VRAM), ordenação visual de blocos `[Percepção Visual do Anexo]` e escalonamento opcional para `LOCAL_VLM_URL` ou nuvem.
 - **Atlas de Sistema (`perception/system_atlas.py`):** Introspecção sub-10ms em repositórios e código (`fd`, `rg`), status Git/stack de projetos, telemetria `/proc`/sysfs AMD VRAM, Docker, portas TCP e janela Hyprland.
-- **Vigilância de Atividades (`perception/activity_watcher.py`):** Listener assíncrono em `.socket2.sock` do Hyprland com limiar anti-ruído de 15s, regras customizáveis (`config/activity_rules.json`) e suporte a contexto mobile via `record_external_activity()`. Métricas em [`docs/benchmarks/system_awareness_metrics.jsonl`](benchmarks/system_awareness_metrics.jsonl).
+- **Vigilância de Atividades Multiplataforma (`perception/activity_watcher.py` & `perception/window_providers.py`):** Desacoplado via padrão Adapter (`WindowFocusProvider`), suportando automaticamente **Hyprland** (`.socket2.sock`), **Sway** (`swaymsg`), **X11** (`xprop`), **Windows 10/11** (`ctypes` `GetForegroundWindow`) e modo **Fallback** (`none`/mobile-only), com limiar anti-ruído de 15s e regras em `config/activity_rules.json`. Métricas em [`docs/benchmarks/system_awareness_metrics.jsonl`](benchmarks/system_awareness_metrics.jsonl).
 
 ---
 

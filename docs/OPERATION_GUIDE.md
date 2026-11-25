@@ -117,6 +117,7 @@ DISCORD_BOT_TOKEN=seu_token_aqui
 DISCORD_OWNER_ID=seu_id_de_usuario
 
 # Percepção de Atividade (Opcional)
+AIGIS_WINDOW_PROVIDER=auto   # auto | hyprland | sway | x11 | windows | none
 AIGIS_ACTIVITY_RULES_PATH=config/activity_rules.json
 PROJECTS_PATH=/home/nora/Projects
 ```
@@ -131,8 +132,8 @@ O projeto utiliza o **Ruff** com regras estritas configuradas no `pyproject.toml
 # Instalar dependência OCR CPU caso necessário
 pip install rapidocr-onnxruntime
 
-# Testes de Visão, Roteamento, SystemAtlas, ActivityWatcher e TemporalStateLedger
-/home/nora/micromamba/envs/aigis/bin/python -m pytest tests/test_vision_and_router.py tests/test_temporal_and_atlas.py -v
+# Testes de Visão, Roteamento, SystemAtlas, ActivityWatcher, TemporalStateLedger e Redis Streams
+/home/nora/micromamba/envs/aigis/bin/python -m pytest tests/test_vision_and_router.py tests/test_temporal_and_atlas.py tests/test_messaging_and_providers.py -v
 
 # Benchmark Fase 1 (latências fd/rg/psutil/TemporalStateLedger e 0-VRAM)
 /home/nora/micromamba/envs/aigis/bin/python tests/benchmark_system_awareness.py

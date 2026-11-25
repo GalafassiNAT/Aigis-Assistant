@@ -19,7 +19,12 @@ from loguru import logger
 
 from core.bus import CH_PRESENCE_STATE, EventBus
 from memory.storage import MemoryStorage
-from perception.system_atlas import read_hyprland_snapshot
+from perception.window_providers import (
+    WindowFocusProvider,
+    WindowInfo,
+    detect_window_provider,
+    discover_hyprland_socket2,
+)
 
 CONFIG_RULES_PATH = Path(os.getenv("AIGIS_ACTIVITY_RULES_PATH", "config/activity_rules.json"))
 
@@ -206,46 +211,28 @@ def classify_window(
     return "geral", cls_raw or "desktop", True
 
 
-def discover_hyprland_socket2() -> Path | None:
-    """Localiza o socket IPC `.socket2.sock` da sessão ativa do Hyprland."""
-    runtime_base = Path(os.getenv("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "hypr"
-    sig = os.getenv("HYPRLAND_INSTANCE_SIGNATURE", "").strip()
-
-    if sig:
-        candidate = runtime_base / sig / ".socket2.sock"
-        if candidate.exists():
-            return candidate
-
-    if not runtime_base.exists():
-        return None
-
-    candidates = sorted(
-        runtime_base.glob("*/.socket2.sock"),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    return candidates[0] if candidates else None
-
-
 class ActivityWatcher:
-    """Monitor contínuo de atividade desktop/mobile com persistência em Redis e Postgres."""
+    """Monitor contínuo de atividade desktop/mobile desacoplado via `WindowFocusProvider`."""
 
     def __init__(
         self,
         storage: MemoryStorage | None = None,
         bus: EventBus | None = None,
+        provider: WindowFocusProvider | None = None,
         user_id: str = "local:owner",
         min_session_seconds: int = 15,
         periodic_flush_seconds: int = 300,
     ) -> None:
         self.storage = storage or MemoryStorage()
         self.bus = bus or EventBus.get_instance()
+        self.provider = provider or detect_window_provider()
         self.user_id = user_id
         self.min_session_seconds = max(1, int(min_session_seconds))
         self.periodic_flush_seconds = max(30, int(periodic_flush_seconds))
         self._current: dict[str, Any] | None = None
         self._current_workspace: str = ""
         self._running = False
+        self._stop_event = asyncio.Event()
         self._custom_rules: list[dict[str, Any]] | None = None
 
     async def _publish_current_state(self) -> None:
@@ -370,13 +357,12 @@ class ActivityWatcher:
         return mobile_payload
 
     async def _seed_initial_window(self) -> None:
-        snap = await asyncio.to_thread(read_hyprland_snapshot)
-        aw = snap.get("active_window")
-        if aw:
+        info = await self.provider.get_active_window()
+        if info is not None:
             await self.handle_window_change(
-                app_class=aw.get("class", ""),
-                window_title=aw.get("title", ""),
-                workspace=aw.get("workspace", ""),
+                app_class=info.app_class,
+                window_title=info.window_title,
+                workspace=info.workspace,
             )
 
     async def _periodic_flush_loop(self) -> None:
@@ -392,56 +378,27 @@ class ActivityWatcher:
                 await self._publish_current_state()
 
     async def run_forever(self) -> None:
-        """Loop principal orientado a eventos no socket2 do Hyprland (com fallback leve)."""
+        """Loop principal multiplataforma delegando a captura ao `WindowFocusProvider` ativo."""
         self._running = True
+        self._stop_event.clear()
         self._custom_rules = _load_custom_rules()
         await self.storage.ensure_temporal_tables()
         await self._seed_initial_window()
 
+        async def _on_window_change(info: WindowInfo) -> None:
+            await self.handle_window_change(
+                app_class=info.app_class,
+                window_title=info.window_title,
+                workspace=info.workspace or self._current_workspace,
+            )
+
         flush_task = asyncio.create_task(self._periodic_flush_loop())
         try:
-            while self._running:
-                sock_path = discover_hyprland_socket2()
-                if sock_path is None:
-                    await asyncio.sleep(10)
-                    await self._seed_initial_window()
-                    continue
-
-                writer = None
-                try:
-                    reader, writer = await asyncio.open_unix_connection(str(sock_path))
-                    logger.info(f"[ActivityWatcher] Conectado ao IPC do Hyprland: {sock_path}")
-                    while self._running:
-                        raw_line = await reader.readline()
-                        if not raw_line:
-                            break
-                        line = raw_line.decode("utf-8", errors="replace").strip()
-                        if line.startswith("activewindow>>"):
-                            payload = line[len("activewindow>>") :]
-                            if "," in payload:
-                                app_cls, title = payload.split(",", 1)
-                            else:
-                                app_cls, title = payload, ""
-                            await self.handle_window_change(app_cls, title, self._current_workspace)
-                        elif line.startswith("workspace>>"):
-                            self._current_workspace = line[len("workspace>>") :].strip()
-                        elif line.startswith("workspacev2>>"):
-                            parts = line[len("workspacev2>>") :].split(",", 1)
-                            self._current_workspace = (parts[1] if len(parts) > 1 else parts[0]).strip()
-                except asyncio.CancelledError:
-                    raise
-                except Exception as e:
-                    logger.debug(f"[ActivityWatcher] Reconectando socket Hyprland após falha: {e}")
-                    await asyncio.sleep(5)
-                finally:
-                    if writer is not None:
-                        try:
-                            writer.close()
-                            await writer.wait_closed()
-                        except Exception:
-                            pass
+            logger.info(f"[ActivityWatcher] Iniciando monitoramento via provider '{self.provider.name}'.")
+            await self.provider.stream_events(_on_window_change, self._stop_event)
         finally:
             self._running = False
+            self._stop_event.set()
             flush_task.cancel()
             try:
                 await flush_task
@@ -452,4 +409,5 @@ class ActivityWatcher:
     async def stop(self) -> None:
         """Encerra o watcher gravando a sessão em aberto caso tenha atingido o limiar."""
         self._running = False
+        self._stop_event.set()
         await self._flush_current_session()

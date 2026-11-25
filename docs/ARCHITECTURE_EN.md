@@ -16,11 +16,11 @@ flowchart TD
         CLI[Developer CLI Terminal]
     end
 
-    subgraph Bus ["2. Real-Time Event Bus & State Sync"]
-        REDIS[(Redis 7: Pub/Sub & Ephemeral State)]
+    subgraph Bus ["2. Hybrid Event Bus (Ephemeral Pub/Sub + Durable Redis Streams)"]
+        REDIS[(Redis 7: Pub/Sub + Streams XACK/DLQ)]
         VA <--> REDIS
         DB <--> REDIS
-        PH[Proactive Life Hub] <--> REDIS
+        PH[Proactive Life Hub] -->|stream:proactive_alerts| REDIS
     end
 
     subgraph Timeline ["3. Unified Shared Timeline"]
@@ -44,7 +44,7 @@ flowchart TD
         DISC -->|Image Attachment| VS[VisionService: RapidOCR CPU]
         Tools -->|inspect_screen / analyze_image| VS
         VS -->|Ephemeral Grim + Hyprctl| Screen[Linux Desktop / Hyprland]
-        AW[ActivityWatcher: Hyprland IPC] --> REDIS
+        AW[ActivityWatcher: Multi-OS WindowFocusProvider] --> REDIS
         AW --> PG_ACT[(Postgres: activity_sessions & task_ledger)]
         SA[SystemAtlas: fd / rg / psutil / Docker] --> Tools
         LEDGER[TemporalStateLedger: Past / Present / Future] -. "~120 tokens" .-> Ctx
@@ -102,8 +102,10 @@ flowchart TD
 - **Functionality:** Ensures cross-interface memory coherence (`shared_timeline`) and feeds `TemporalStateLedger` — compiling **Past** (aggregated daily activity + completed tasks), **Present** (active window/project via Redis/Hyprland, mobile context, in-progress tasks, RAM/VRAM), and **Future** (`task_ledger` backlog + `daily_briefing`) with a 15s TTL cache (`~0.001ms` hit).
 - **Tool Trace Persistence:** Retains full `tool_calls` and execution results within message metadata, enabling context continuity across multiple conversational turns.
 
-### 2.4. Proactive Life Hub & Event Bus (`core/proactive_hub.py` & `core/bus.py`)
-- **Redis Pub/Sub Event Bus:** Instantaneous (<1ms) event synchronization across Discord, PC voice assistant, and background daemons.
+### 2.4. Proactive Life Hub & Hybrid Messaging Bus (`core/proactive_hub.py` & `core/bus.py`)
+- **Hybrid Messaging on Redis 7 (0 Extra MB):**
+  - **Ephemeral Pub/Sub (*at-most-once*):** live presence and real-time UI/voice cues (`aigis:state`, `aigis:voice`, `aigis:discord`).
+  - **Durable Redis Streams (*at-least-once* with Consumer Groups, `XACK`, `XAUTOCLAIM`, and Dead-Letter Queue `stream:dead_letter`):** guarantees offline-resilient delivery across `stream:proactive_alerts` (consumed by Discord Bot), `stream:jobs` (async background queue), and `stream:mobile_events` (Tailscale/mobile).
 - **Agenda Reminders:** Continuous 60-second polling notifying `#aigis-agenda` 15 to 30 minutes ahead of scheduled events with owner pings.
 - **Intelligent Gmail Triage:**
   - Automated newsletter and marketing blast pruning via RFC headers (`List-Unsubscribe`, `List-Id`) and heuristic sender analysis.
@@ -156,7 +158,7 @@ flowchart TD
 ### 2.10. Vision Cortex & System Perception (`perception/`)
 - **Modular Vision Cortex (`perception/vision_service.py`):** CPU/RAM OCR (`RapidOCR`, 0% VRAM), line-sorted `[Percepção Visual do Anexo]` blocks, and optional escalation to `LOCAL_VLM_URL` or cloud vision fallback.
 - **System Atlas (`perception/system_atlas.py`):** Sub-10ms directory & symbol inspection (`fd`, `rg`), Git/stack project inventory, `/proc` & AMD sysfs VRAM telemetry, Docker, TCP ports, and Hyprland window snapshots.
-- **Activity Watcher (`perception/activity_watcher.py`):** Asynchronous Hyprland `.socket2.sock` listener with 15s anti-flicker session threshold, optional `config/activity_rules.json` overrides, and mobile context ingestion via `record_external_activity()`. Metrics recorded in [`docs/benchmarks/system_awareness_metrics.jsonl`](benchmarks/system_awareness_metrics.jsonl).
+- **Cross-Platform Activity Watcher (`perception/activity_watcher.py` & `perception/window_providers.py`):** Decoupled via the Adapter pattern (`WindowFocusProvider`), auto-selecting **Hyprland** (`.socket2.sock`), **Sway** (`swaymsg`), **X11** (`xprop`), **Windows 10/11** (`ctypes` `GetForegroundWindow`), or **Fallback** (`none`/mobile-only), with a 15s anti-flicker threshold and optional `config/activity_rules.json` rules. Metrics recorded in [`docs/benchmarks/system_awareness_metrics.jsonl`](benchmarks/system_awareness_metrics.jsonl).
 
 ---
 

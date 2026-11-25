@@ -418,7 +418,7 @@ class ProactiveLifeHub:
                     "priority": priority,
                     "ping_owner": is_urgent,
                 }
-                await self.bus.publish(CH_PROACTIVE_ALERTS, payload)
+                await self.bus.publish_proactive_alert(payload)
                 self._save_notified_email(em_id)
                 notified_emails.add(em_id)
                 await self.bus.set_state("notified_emails", list(notified_emails)[-100:])
@@ -462,7 +462,7 @@ class ProactiveLifeHub:
                             "location": ev.get("location", ""),
                             "ping_owner": True,
                         }
-                        await self.bus.publish(CH_PROACTIVE_ALERTS, payload)
+                        await self.bus.publish_proactive_alert(payload)
                         notified_cache.append(ev_id)
                         # Mantém cache dos últimos 50 lembretes disparados
                         await self.bus.set_state("notified_reminders", notified_cache[-50:], expire_seconds=86400)
@@ -544,7 +544,7 @@ class ProactiveLifeHub:
                             "content": msg,
                             "ping_owner": False,
                         }
-                        await self.bus.publish(CH_PROACTIVE_ALERTS, payload)
+                        await self.bus.publish_proactive_alert(payload)
                         await self.bus.set_state(sleep_key, True, expire_seconds=28800)
                         logger.info("[ProactiveHub] Iniciativa autônoma: check de sono/saúde disparado.")
 
@@ -565,7 +565,7 @@ class ProactiveLifeHub:
                         "content": msg,
                         "ping_owner": False,
                     }
-                    await self.bus.publish(CH_PROACTIVE_ALERTS, payload)
+                    await self.bus.publish_proactive_alert(payload)
                     await self.bus.set_state(mandarim_key, True, expire_seconds=43200)
                     logger.info("[ProactiveHub] Iniciativa autônoma: follow-up de Mandarim disparado.")
 
@@ -586,7 +586,7 @@ class ProactiveLifeHub:
                         "content": msg,
                         "ping_owner": False,
                     }
-                    await self.bus.publish(CH_PROACTIVE_ALERTS, payload)
+                    await self.bus.publish_proactive_alert(payload)
                     await self.bus.set_state(leetcode_key, True, expire_seconds=43200)
                     logger.info("[ProactiveHub] Iniciativa autônoma: follow-up de LeetCode disparado.")
 
@@ -652,7 +652,7 @@ class ProactiveLifeHub:
                         ),
                         "ping_owner": False,
                     }
-                    await self.bus.publish(CH_PROACTIVE_ALERTS, payload)
+                    await self.bus.publish_proactive_alert(payload)
                     await self.bus.set_state(drift_key, True, expire_seconds=3600)
                     logger.info(f"[ProactiveHub] Alerta de desvio de foco emitido para '{ev.get('title')}'.")
                     return True

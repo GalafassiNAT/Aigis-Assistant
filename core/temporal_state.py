@@ -19,7 +19,8 @@ import psutil
 from core.bus import EventBus
 from memory.storage import MemoryStorage
 from perception.activity_watcher import classify_window
-from perception.system_atlas import read_amd_vram_usage_mib, read_hyprland_snapshot
+from perception.system_atlas import read_amd_vram_usage_mib
+from perception.window_providers import detect_window_provider
 
 
 def _format_duration(seconds: int) -> str:
@@ -78,19 +79,18 @@ class TemporalStateLedger:
         except Exception:
             pass
 
-        # Fallback ao vivo caso o daemon contínuo não esteja rodando
-        snap = await asyncio.to_thread(read_hyprland_snapshot)
-        aw = snap.get("active_window")
-        if not aw:
+        # Fallback ao vivo multiplataforma caso o daemon contínuo não esteja rodando
+        info = await detect_window_provider().get_active_window()
+        if info is None:
             return None
-        cat, proj, prod = classify_window(aw.get("class", ""), aw.get("title", ""))
+        cat, proj, prod = classify_window(info.app_class, info.window_title)
         return {
-            "app_class": aw.get("class", ""),
-            "window_title": aw.get("title", "")[:120],
+            "app_class": info.app_class,
+            "window_title": info.window_title[:120],
             "category": cat,
             "project": proj,
             "is_productive": prod,
-            "workspace": aw.get("workspace", ""),
+            "workspace": info.workspace,
             "started_at": datetime.now().astimezone().isoformat(),
             "live_fallback": True,
         }
