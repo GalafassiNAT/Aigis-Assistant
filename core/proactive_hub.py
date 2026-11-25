@@ -8,14 +8,16 @@ Responsável por:
 """
 
 import asyncio
+import json
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from loguru import logger
 
 from core.bus import CH_PROACTIVE_ALERTS, EventBus
+from memory.storage import MemoryStorage
 
 VAULT_DIR = Path(
     os.getenv(
@@ -56,9 +58,10 @@ AUTOMATED_SENDER_PATTERNS = [
 
 
 class ProactiveLifeHub:
-    def __init__(self, vault_path: Path = VAULT_DIR):
+    def __init__(self, vault_path: Path = VAULT_DIR, storage: MemoryStorage | None = None):
         self.vault_path = vault_path
         self.bus = EventBus.get_instance()
+        self.storage = storage or MemoryStorage()
 
     def _load_notified_emails(self) -> set[str]:
         if NOTIFIED_EMAILS_FILE.exists():
@@ -218,11 +221,14 @@ class ProactiveLifeHub:
             parsed = []
             for ev in events:
                 start = ev.get("start", {}).get("dateTime", ev.get("start", {}).get("date"))
+                end = ev.get("end", {}).get("dateTime", ev.get("end", {}).get("date"))
                 parsed.append(
                     {
+                        "id": ev.get("id", ""),
                         "source": "google_calendar",
                         "title": ev.get("summary", "Sem título"),
                         "date": start,
+                        "end": end,
                         "location": ev.get("location", ""),
                         "details": ev.get("description", ""),
                     }
@@ -466,15 +472,33 @@ class ProactiveLifeHub:
         except Exception as e:
             logger.debug(f"[ProactiveHub] Erro na checagem de lembretes: {e}")
 
+    async def _safe_activity_summary(self, days: int = 1) -> dict[str, Any]:
+        try:
+            return await self.storage.get_activity_summary(days=days)
+        except Exception:
+            return {}
+
+    @staticmethod
+    def _logged_minutes_for_habit(summary: dict[str, Any], keywords: tuple[str, ...]) -> int:
+        by_project = summary.get("by_project") or {}
+        total_secs = 0
+        for proj_name, secs in by_project.items():
+            low = str(proj_name).lower()
+            if any(kw in low for kw in keywords):
+                total_secs += int(secs or 0)
+        return total_secs // 60
+
     async def check_autonomous_initiative(self):
         """
-        Gatilho de iniciativa autônoma e humanizada da Aigis:
-        - Check de sono/saúde nas madrugadas (avisa de forma parceira se passar das 23h30 com rotina cedo no dia seguinte).
-        - Acompanhamento pós-hábito (Mandarim às 08h, LeetCode às 21h).
+        Gatilho de iniciativa autônoma e humanizada ancorada na realidade:
+        - Check de sono/saúde nas madrugadas (cita foco ativo quando detectado via Hyprland IPC).
+        - Acompanhamento pós-hábito (reconhece automaticamente se já houve >= 15 min registrados).
         """
         try:
-            now = datetime.now()
+            now = datetime.now().astimezone()
             today_str = now.strftime("%Y-%m-%d")
+            current_activity = await self.bus.get_state("current_activity")
+            activity_summary = await self._safe_activity_summary(days=1)
 
             # 1. Guardiã do Sono e Saúde (entre 23h30 e 04h00 em dias de semana)
             is_late_night = (now.hour == 23 and now.minute >= 30) or (0 <= now.hour < 4)
@@ -482,53 +506,84 @@ class ProactiveLifeHub:
                 sleep_key = f"initiative:sleep_check_{today_str}"
                 already_warned = await self.bus.get_state(sleep_key)
                 if not already_warned:
-                    events = await self.fetch_google_calendar_events(max_results=3)
-                    has_early_event = any(
-                        "08:00" in str(ev.get("date", "")) or "mandarim" in str(ev.get("title", "")).lower()
-                        for ev in events
-                    )
+                    active_label = ""
+                    should_warn = True
+                    if isinstance(current_activity, dict) and current_activity.get("updated_at"):
+                        try:
+                            upd = datetime.fromisoformat(str(current_activity["updated_at"]))
+                            if upd.tzinfo is None:
+                                upd = upd.replace(tzinfo=now.tzinfo)
+                            idle_min = (now - upd).total_seconds() / 60.0
+                            if idle_min > 15:
+                                should_warn = False
+                            else:
+                                active_label = str(
+                                    current_activity.get("project")
+                                    or current_activity.get("app_class")
+                                    or ""
+                                )
+                        except Exception:
+                            pass
 
-                    msg = (
-                        "🌙 Mestre, já passa das 23h30 e você tem compromisso cedo amanhã (Mandarim às 08h)! "
-                        "Não acha melhor encerrar o código por hoje e descansar um pouco?"
-                        if has_early_event
-                        else "🌙 Já passa das 23h30! Lembre-se de não virar a noite direto no código, mestre. O descanso também faz parte do rendimento."
-                    )
+                    if should_warn:
+                        events = await self.fetch_google_calendar_events(max_results=3)
+                        has_early_event = any(
+                            "08:00" in str(ev.get("date", "")) or "mandarim" in str(ev.get("title", "")).lower()
+                            for ev in events
+                        )
+                        ctx_hint = f" (no `{active_label}`)" if active_label else ""
+                        msg = (
+                            f"🌙 Mestre, já passa das 23h30{ctx_hint} e você tem compromisso cedo amanhã (Mandarim às 08h)! "
+                            "Não acha melhor encerrar por hoje e descansar um pouco?"
+                            if has_early_event
+                            else f"🌙 Já passa das 23h30{ctx_hint}! Lembre-se de não virar a noite direto, mestre. O descanso também faz parte do rendimento."
+                        )
+                        payload = {
+                            "type": "initiative_message",
+                            "channel": "aigis-feed",
+                            "content": msg,
+                            "ping_owner": False,
+                        }
+                        await self.bus.publish(CH_PROACTIVE_ALERTS, payload)
+                        await self.bus.set_state(sleep_key, True, expire_seconds=28800)
+                        logger.info("[ProactiveHub] Iniciativa autônoma: check de sono/saúde disparado.")
 
-                    payload = {
-                        "type": "initiative_message",
-                        "channel": "aigis-feed",
-                        "content": msg,
-                        "ping_owner": False,
-                    }
-                    await self.bus.publish(CH_PROACTIVE_ALERTS, payload)
-                    await self.bus.set_state(sleep_key, True, expire_seconds=28800)
-                    logger.info("[ProactiveHub] Iniciativa autônoma: check de sono/saúde disparado.")
-
-            # 2. Acompanhamento Pós-Hábito (Follow-up de Mandarim às 08h45 - 09h15)
+            # 2. Acompanhamento Pós-Hábito (Mandarim às 08h45 - 09h15)
             if now.weekday() < 5 and (now.hour == 8 and now.minute >= 45 or now.hour == 9 and now.minute <= 15):
                 mandarim_key = f"initiative:mandarim_check_{today_str}"
                 already_asked = await self.bus.get_state(mandarim_key)
                 if not already_asked:
+                    mins = self._logged_minutes_for_habit(activity_summary, ("mandarim", "chinese", "anki"))
+                    msg = (
+                        f"✨ Vi que você já dedicou **{mins} min** aos estudos de Mandarim hoje! Excelente consistência, mestre."
+                        if mins >= 15
+                        else "✨ O horário do estudo de Mandarim das 08:00 encerrou! Conseguiu praticar hoje, mestre, ou quer revisar algo mais tarde?"
+                    )
                     payload = {
                         "type": "initiative_message",
                         "channel": "aigis-agenda",
-                        "content": "✨ O horário do estudo de Mandarim das 08:00 encerrou! Conseguiu praticar hoje, mestre, ou quer revisar algo mais tarde?",
+                        "content": msg,
                         "ping_owner": False,
                     }
                     await self.bus.publish(CH_PROACTIVE_ALERTS, payload)
                     await self.bus.set_state(mandarim_key, True, expire_seconds=43200)
                     logger.info("[ProactiveHub] Iniciativa autônoma: follow-up de Mandarim disparado.")
 
-            # 3. Acompanhamento Pós-Hábito (Follow-up de LeetCode às 21h50 - 22h15)
+            # 3. Acompanhamento Pós-Hábito (LeetCode às 21h50 - 22h15)
             if (now.hour == 21 and now.minute >= 50) or (now.hour == 22 and now.minute <= 15):
                 leetcode_key = f"initiative:leetcode_check_{today_str}"
                 already_asked = await self.bus.get_state(leetcode_key)
                 if not already_asked:
+                    mins = self._logged_minutes_for_habit(activity_summary, ("leetcode",))
+                    msg = (
+                        f"💡 Vi que você registrou **{mins} min** de prática no LeetCode hoje! Quer salvar alguma anotação do problema resolvido?"
+                        if mins >= 15
+                        else "💡 Fechando o bloco de Exercício LeetCode! Como foi o problema de hoje? Travou em alguma estrutura de dados ou foi tranquilo?"
+                    )
                     payload = {
                         "type": "initiative_message",
                         "channel": "aigis-agenda",
-                        "content": "💡 Fechando o bloco de Exercício LeetCode! Como foi o problema de hoje? Travou em alguma estrutura de dados ou foi tranquilo?",
+                        "content": msg,
                         "ping_owner": False,
                     }
                     await self.bus.publish(CH_PROACTIVE_ALERTS, payload)
@@ -537,6 +592,73 @@ class ProactiveLifeHub:
 
         except Exception as e:
             logger.debug(f"[ProactiveHub] Erro na iniciativa autônoma: {e}")
+
+    async def check_focus_drift(self, drift_threshold_minutes: int = 15) -> bool:
+        """
+        Detecta desvio de foco quando há evento ativo no Google Calendar (`start <= now <= end`)
+        e a janela atual está em categoria `lazer` há pelo menos `drift_threshold_minutes`.
+        """
+        try:
+            current_activity = await self.bus.get_state("current_activity")
+            if not isinstance(current_activity, dict):
+                return False
+            if current_activity.get("category") != "lazer":
+                return False
+
+            started_raw = current_activity.get("started_at")
+            if not started_raw:
+                return False
+
+            now = datetime.now().astimezone()
+            started_dt = datetime.fromisoformat(str(started_raw))
+            if started_dt.tzinfo is None:
+                started_dt = started_dt.replace(tzinfo=now.tzinfo)
+            elapsed_min = (now - started_dt).total_seconds() / 60.0
+            if elapsed_min < float(drift_threshold_minutes):
+                return False
+
+            events = await self.fetch_google_calendar_events(max_results=5)
+            for ev in events:
+                start_raw = ev.get("date")
+                if not start_raw or "T" not in str(start_raw):
+                    continue
+                try:
+                    dt_start = datetime.fromisoformat(str(start_raw))
+                    if dt_start.tzinfo is None:
+                        dt_start = dt_start.replace(tzinfo=now.tzinfo)
+                    end_raw = ev.get("end")
+                    if end_raw and "T" in str(end_raw):
+                        dt_end = datetime.fromisoformat(str(end_raw))
+                        if dt_end.tzinfo is None:
+                            dt_end = dt_end.replace(tzinfo=now.tzinfo)
+                    else:
+                        dt_end = dt_start + timedelta(hours=1)
+                except Exception:
+                    continue
+
+                if dt_start <= now <= dt_end:
+                    ev_id = ev.get("id") or f"{ev.get('title', 'evt')}_{start_raw}"
+                    drift_key = f"initiative:focus_drift_{ev_id}"
+                    if await self.bus.get_state(drift_key):
+                        return False
+
+                    app_label = current_activity.get("project") or current_activity.get("app_class") or "Lazer"
+                    payload = {
+                        "type": "initiative_message",
+                        "channel": "aigis-agenda",
+                        "content": (
+                            f"🎯 Mestre, você está com **{ev.get('title', 'um compromisso')}** na agenda agora "
+                            f"e já faz ~{int(elapsed_min)} min em **{app_label}**. Quer retomar o bloco ou replanejar o horário?"
+                        ),
+                        "ping_owner": False,
+                    }
+                    await self.bus.publish(CH_PROACTIVE_ALERTS, payload)
+                    await self.bus.set_state(drift_key, True, expire_seconds=3600)
+                    logger.info(f"[ProactiveHub] Alerta de desvio de foco emitido para '{ev.get('title')}'.")
+                    return True
+        except Exception as e:
+            logger.debug(f"[ProactiveHub] Erro ao checar desvio de foco: {e}")
+        return False
 
     async def sync_agenda_to_discord(self, discord_hub: Any):
         """Varre itens pendentes e publica novos eventos em #aigis-agenda."""

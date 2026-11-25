@@ -12,6 +12,7 @@ Este documento descreve como configurar, iniciar e operar o ecossistema completo
   - Microfone calibrado e saída de áudio estéreo
 - **Ambiente de Software:**
   - Python 3.10+ gerenciado via Micromamba ou Conda (`aigis`)
+  - OCR Visual em CPU: `rapidocr-onnxruntime` (mantém 0% de alocação na VRAM da GPU) e `grim` (captura Wayland/Hyprland)
   - Docker & Docker Compose (para PostgreSQL com pgvector e Redis)
   - `llama-server` (llama.cpp compilado com suporte a GPU)
 
@@ -38,20 +39,29 @@ Para habilitar o Google Calendar, Gmail inteligente e Google Drive:
 3. O arquivo `token.json` será gerado automaticamente com os escopos autorizados.
 
 ### Passo 3: Iniciar o Servidor LLM Local
-Em um terminal dedicado, inicie o `llama-server` apontando para o modelo Qwen2.5:
+Em um terminal dedicado, inicie o `llama-server` apontando para o modelo Qwen2.5 (padrão empírico: KV Cache `f16` + Flash Attention `-fa on` + `--cache-reuse 256` para máxima vazão; opcionalmente use `LLAMA_KV_CACHE_TYPE=q8_0` para economizar ~230 MiB de VRAM):
 ```bash
 ./start_brain.sh
 # Ou no Windows:
 # .\start_brain.ps1
 ```
+Para aferir TTFT e vazão real (`tok/s`) do servidor ativo (gravando no registro acadêmico em `docs/benchmarks/`):
+```bash
+/home/nora/micromamba/envs/aigis/bin/python tests/benchmark_llm_speed.py
+```
 
 ### Passo 4: Iniciar as Interfaces da Aigis
 
-- **Para iniciar o Bot do Discord (Hub de Canais, Daemons Proativos & Reflexão Cognitiva):**
+- **Para iniciar o Core Daemon Always-On (Vigilância Hyprland IPC, Atlas de Projetos & Proatividade — 0% GPU / <100 MB RAM):**
+  ```bash
+  /home/nora/micromamba/envs/aigis/bin/python interfaces/daemon.py
+  ```
+  *(Coordena-se via lease Redis `daemon:core_owner` com o bot do Discord para evitar duplicação e continua monitorando atividades mesmo quando o `llama-server` está desligado).*
+- **Para iniciar o Bot do Discord (Hub de Canais, OCR de Prints & Fallback):**
   ```bash
   python interfaces/discord_bot.py
   ```
-  *(O Bot executa automaticamente daemons em segundo plano para lembretes de agenda, triagem de Gmail, iniciativas de sono/hábitos e reflexão contínua da timeline a cada 60s).*
+  *(Caso o Core Daemon não esteja ativo separadamente, o Bot assume os daemons de agenda, e-mail, desvio de foco e reflexão cognitiva a cada 60s).*
 - **Para executar a reflexão cognitiva manualmente em lote (opcional):**
   ```bash
   python memory/worker.py
@@ -86,23 +96,52 @@ REDIS_URL=redis://localhost:6379/0
 LLAMA_SERVER_URL=http://localhost:8080/v1
 LLAMA_MODEL_ALIAS=qwen-coder
 
+# Córtex Visual / VLM Local em CPU Dedicado (Opcional)
+LOCAL_VLM_URL=
+LOCAL_VLM_MODEL=local-vlm
+
+# Fallback Externo OpenAI-Compatible / Gemini (Opcional)
+GEMINI_API_KEY=
+FALLBACK_LLM_API_KEY=
+FALLBACK_LLM_URL=
+FALLBACK_LLM_MODEL=gemini-2.5-flash
+FALLBACK_VISION_MODEL=gemini-2.5-flash
+FALLBACK_ENABLED=
+FALLBACK_ALLOW_ON_LOCAL_OFFLINE=true
+FALLBACK_ALLOW_BACKGROUND_WORKER=false
+FALLBACK_LOCAL_MAX_CHARS=22000
+FALLBACK_PRIVACY_REDACT=true
+
 # Integração Discord
 DISCORD_BOT_TOKEN=seu_token_aqui
 DISCORD_OWNER_ID=seu_id_de_usuario
+
+# Percepção de Atividade (Opcional)
+AIGIS_ACTIVITY_RULES_PATH=config/activity_rules.json
+PROJECTS_PATH=/home/nora/Projects
 ```
 
 ---
 
-## 4. Padrões de Código e Linting
+## 4. Padrões de Código, Linting & Testes
 
-O projeto utiliza o **Ruff** com regras estritas configuradas no `pyproject.toml`. Antes de fazer commits ou alterações:
+O projeto utiliza o **Ruff** com regras estritas configuradas no `pyproject.toml` e testes via `pytest`. Antes de fazer commits ou alterações:
 
 ```bash
+# Instalar dependência OCR CPU caso necessário
+pip install rapidocr-onnxruntime
+
+# Testes de Visão, Roteamento, SystemAtlas, ActivityWatcher e TemporalStateLedger
+/home/nora/micromamba/envs/aigis/bin/python -m pytest tests/test_vision_and_router.py tests/test_temporal_and_atlas.py -v
+
+# Benchmark Fase 1 (latências fd/rg/psutil/TemporalStateLedger e 0-VRAM)
+/home/nora/micromamba/envs/aigis/bin/python tests/benchmark_system_awareness.py
+
 # Checagem de regras e imports
-python -m ruff check core interfaces memory tools
+python -m ruff check core interfaces memory perception tools
 
 # Formatação automática de código
-python -m ruff format core interfaces memory tools
+python -m ruff format core interfaces memory perception tools
 ```
 
 ---

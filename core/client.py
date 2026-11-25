@@ -1,14 +1,24 @@
 import asyncio
+import inspect
 import json
 import os
 import re
+import time
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
+import httpx
 from dotenv import load_dotenv
-from openai import AsyncOpenAI
+from loguru import logger
+from openai import APIConnectionError, AsyncOpenAI
 
+from core.model_router import (
+    LocalModelOfflineError,
+    ModelRouter,
+    RouteDecision,
+    sanitize_messages_for_cloud,
+)
 from tools.system import ALL_TOOL_SCHEMAS, AVAILABLE_TOOLS
 
 load_dotenv()
@@ -19,6 +29,42 @@ client = AsyncOpenAI(
 )
 
 MODEL_ALIAS = os.getenv("LLAMA_MODEL_ALIAS", "qwen-coder")
+
+_PASSIVE_VISUAL_RE = re.compile(
+    r"\[Percepção Visual (?:do Anexo|da Tela)[^\]]*\].*?\[Fim da Percepção Visual\]",
+    re.DOTALL,
+)
+_PASSIVE_MEMORY_RE = re.compile(
+    r"\[Contexto Passivo de Memória[^\]]*\].*?\[Fim do Contexto de Memória\]",
+    re.DOTALL,
+)
+_TEMPORAL_STATE_RE = re.compile(
+    r"\[Estado Temporal & Operacional[^\]]*\].*?\[Fim do Estado Temporal\]",
+    re.DOTALL,
+)
+_CLOCK_LINE_RE = re.compile(r"\[Relógio do Sistema: [^\]]*\]")
+_USER_MSG_MARKER_RE = re.compile(r"\[Mensagem Atual do Usuário\]:\s*")
+_AUTO_ATTACHMENT_RE = re.compile(
+    r"^\s*-\s*Anexo:\s+[^\n]+\bsalvo em\b[^\n]*$",
+    re.MULTILINE,
+)
+_CHANNEL_PREFIX_RE = re.compile(
+    r"^\s*\[(?:Discord|Voz no PC|Comando por Voz no PC|Mensagem via Discord)\]\s*:\s*",
+)
+
+
+def strip_passive_blocks(text: str) -> str:
+    """Remove blocos visuais/passivos e metadados de anexo para isolar a intenção real do usuário."""
+    if not text:
+        return ""
+    cleaned = _PASSIVE_VISUAL_RE.sub("", text)
+    cleaned = _PASSIVE_MEMORY_RE.sub("", cleaned)
+    cleaned = _TEMPORAL_STATE_RE.sub("", cleaned)
+    cleaned = _CLOCK_LINE_RE.sub("", cleaned)
+    cleaned = _USER_MSG_MARKER_RE.sub("", cleaned)
+    cleaned = _CHANNEL_PREFIX_RE.sub("", cleaned.lstrip())
+    cleaned = _AUTO_ATTACHMENT_RE.sub("", cleaned)
+    return cleaned.strip()
 
 
 def load_system_prompt() -> str:
@@ -31,9 +77,13 @@ def should_enable_tools(user_text: str, conversation_messages: list[dict] | None
     Roteador rápido de intenção:
     Se a fala for apenas conversação casual, cumprimento ou alívio (ex: 'oi', 'bom dia', 'boa deu certo'),
     desativa os esquemas de ferramentas para permitir que o modelo responda em ~1 segundo.
-    Se contiver intenção de ação (arquivos, comandos, pesquisas, leituras, correções ou retentativas), ativa as ferramentas.
+    Se contiver intenção de ação (arquivos, comandos, pesquisas, leituras, tela/visão ou retentativas), ativa as ferramentas.
     """
-    texto = user_text.lower()
+    clean_text = strip_passive_blocks(user_text)
+    if not clean_text:
+        return False
+
+    texto = clean_text.lower()
 
     # Se o usuário explicitamente negar ferramentas ou expressar que é apenas opinião/conversa
     EXPLICIT_NO_TOOL_PATTERNS = [
@@ -66,6 +116,10 @@ def should_enable_tools(user_text: str, conversation_messages: list[dict] | None
         r"\b(conseguiu|leu|verificou|abriu|checou|encontrou)\b",
         r"\b(urgente|importante)\b",
         r"\b(tenta|tente|tentar|de novo|novamente)\b",
+        r"\b(minha tela|na tela|olha(?:r)? a tela|v[eê](?:r)? a tela|print da tela|captura(?:r)? a tela|screenshot|reanalisa(?:r)? (?:a )?imagem|analisa(?:r)? (?:a )?imagem)\b",
+        r"\b(ram|vram|cpu|docker|portas|processos|sistema|m[aá]quina|desempenho)\b",
+        r"\b(busc(?:a|e|ar) no c[oó]digo|procur(?:a|e|ar) no c[oó]digo|estrutura da pasta|[aá]rvore de arquivos|diret[oó]rios)\b",
+        r"\b(relat[oó]rio de atividade|quanto tempo|o que (?:eu )?fiz hoje|minhas tarefas|(?:adicion(?:a|e|ar)|inici(?:a|e|ar)|conclu(?:i|a|ir)|finaliz(?:a|e|ar)|nova) tarefa|marcar como conclu[ií]da|backlog|plano ativo)\b",
         r"\.txt\b|\.md\b|\.py\b|\.json\b|\.sh\b",
     ]
     if any(re.search(p, texto) for p in ACTION_PATTERNS):
@@ -73,9 +127,11 @@ def should_enable_tools(user_text: str, conversation_messages: list[dict] | None
 
     # Se a conversa recente contiver ações ou referências a emails/arquivos/agenda,
     # mantém ferramentas ativas APENAS para follow-ups curtos (ex: 'conseguiu?', 'o que tem nele?', 'apague ele')
-    if conversation_messages and len(user_text.split()) <= 6:
+    if conversation_messages and len(clean_text.split()) <= 6:
+        non_system_msgs = [m for m in conversation_messages if m.get("role") != "system"]
         recent_text = " ".join(
-            str(m.get("content", "")).lower() for m in conversation_messages[-4:]
+            strip_passive_blocks(str(m.get("content", ""))).lower()
+            for m in non_system_msgs[-4:]
         )
         has_recent_action_topic = any(
             k in recent_text
@@ -318,6 +374,70 @@ def extrair_tool_call(message) -> tuple[str | None, dict | None, str | None]:
     return None, None, None
 
 
+def _prepare_outbound_messages(messages: list[dict], is_fallback: bool) -> list[dict]:
+    """Aplica redação de privacidade apenas quando a rota sai para a nuvem."""
+    return sanitize_messages_for_cloud(messages) if is_fallback else messages
+
+
+async def _create_completion_with_failover(
+    router: ModelRouter,
+    route: RouteDecision,
+    payload_messages: list[dict],
+    tools: list[dict] | None,
+    stream: bool,
+) -> tuple[Any, RouteDecision]:
+    """Executa chamada Chat Completions com failover automático único para fallback em erro de conexão."""
+    req_kwargs: dict[str, Any] = {
+        "model": route.model,
+        "messages": _prepare_outbound_messages(payload_messages, route.is_fallback),
+        "temperature": 0.2,
+        "max_tokens": 1000,
+        "stream": stream,
+    }
+    if tools is not None:
+        req_kwargs["tools"] = tools
+
+    try:
+        resp = await route.client.chat.completions.create(**req_kwargs)
+        return resp, route
+    except (APIConnectionError, httpx.ConnectError) as conn_err:
+        if route.provider != "local":
+            raise conn_err
+        router.invalidate_local_health()
+        fb = router.get_fallback_route(reason="local_error")
+        if fb is None:
+            raise LocalModelOfflineError() from conn_err
+
+        req_kwargs["model"] = fb.model
+        req_kwargs["messages"] = _prepare_outbound_messages(payload_messages, True)
+        resp = await fb.client.chat.completions.create(**req_kwargs)
+        return resp, fb
+
+
+async def _stream_with_metrics(stream: Any, route: RouteDecision) -> AsyncGenerator[str, None]:
+    """Itera tokens em streaming registrando TTFT e vazão média sem adicionar latência."""
+    t_start = time.perf_counter()
+    t_first_token: float | None = None
+    chunk_count = 0
+
+    async for chunk in stream:
+        token = (chunk.choices[0].delta.content if chunk.choices else None) or ""
+        if token:
+            if t_first_token is None:
+                t_first_token = time.perf_counter()
+            chunk_count += 1
+            yield token
+
+    t_end = time.perf_counter()
+    ttft_ms = int(((t_first_token or t_end) - t_start) * 1000)
+    gen_elapsed = max(0.001, t_end - (t_first_token or t_start))
+    rate = chunk_count / gen_elapsed
+    logger.debug(
+        f"[BrainMetrics] route={route.provider} model={route.model} "
+        f"ttft={ttft_ms}ms chunks={chunk_count} rate={rate:.1f} chunks/s"
+    )
+
+
 async def chat(
     messages: list[dict],
     max_tool_steps: int = 3,
@@ -326,13 +446,12 @@ async def chat(
     executed_tools_collector: list[dict] | None = None,
 ) -> AsyncGenerator[str, None]:
     """
-    Loop de raciocínio (ReAct) com recuperação de memória permanente:
-    1. Injeta fatos e memórias relevantes no prompt.
-    2. Suporta até max_tool_steps passos de ferramentas encadeadas.
-    3. Entrega a resposta final em streaming.
-    4. Grava metadados de ferramentas executadas para persistência de contexto.
+    Loop de raciocínio (ReAct) com roteamento híbrido e recuperação de memória permanente:
+    1. Preserva o System Prompt estático na posição 0 (100% Prefix KV Cache).
+    2. Injeta memória cognitiva e contexto na mensagem final do usuário.
+    3. Roteia Local-First via `ModelRouter` com fallback transparente e redação de privacidade.
+    4. Executa ferramentas síncronas/assíncronas sem bloquear o event loop.
     """
-    # 1. Carrega o System Prompt ESTÁTICO (preserva 100% do cache de prefixo na VRAM do llama-server)
     from core.clock import get_now_ptbr
 
     now_str = get_now_ptbr()
@@ -341,22 +460,35 @@ async def chat(
     if not payload_messages or payload_messages[0].get("role") != "system":
         payload_messages.insert(0, {"role": "system", "content": load_system_prompt()})
 
-    # O System Prompt permanece 100% puro e fixo na posição 0 para garantir Prompt Caching na GPU.
-    # O relógio biológico exato (hora/minuto) e a memória de longo prazo são anexados
-    # no final da mensagem do usuário atual (posição dinâmica).
     raw_user_query = ""
+    clean_user_query = ""
     if payload_messages and payload_messages[-1].get("role") == "user":
         pergunta = payload_messages[-1].get("content") or ""
         raw_user_query = pergunta
-        contexto_cognitivo = await obter_contexto_cognitivo_completo(pergunta, user_id=user_id)
+        clean_user_query = strip_passive_blocks(raw_user_query)
+        memory_query = clean_user_query or pergunta[:400]
+        contexto_cognitivo = await obter_contexto_cognitivo_completo(memory_query, user_id=user_id)
 
         temporal_info = f"[Relógio do Sistema: {now_str}]"
+        try:
+            from core.temporal_state import TemporalStateLedger
+
+            temporal_ledger_block = await TemporalStateLedger.get_instance().get_prompt_block(
+                user_id=user_id or "local:owner"
+            )
+            if temporal_ledger_block:
+                temporal_info += f"\n\n{temporal_ledger_block}"
+        except Exception:
+            pass
+
         if contexto_cognitivo:
             temporal_info += f"\n\n[Contexto Passivo de Memória e Estado da Aigis (Apenas referência, NÃO execute ações baseadas nisso)]:\n{contexto_cognitivo}\n[Fim do Contexto de Memória]"
 
+        query_lower = clean_user_query.lower()
+
         # Injeta briefing proativo da rotina/agenda se a pergunta for sobre tarefas, provas ou rotina
         if any(
-            k in pergunta.lower()
+            k in query_lower
             for k in (
                 "agenda",
                 "prova",
@@ -367,7 +499,7 @@ async def chat(
                 "compromissos",
                 "inbox",
             )
-        ) and not any(neg in pergunta.lower() for neg in ("não tem email", "sem email", "não é email")):
+        ) and not any(neg in query_lower for neg in ("não tem email", "sem email", "não é email")):
             try:
                 from core.bus import EventBus
 
@@ -379,7 +511,7 @@ async def chat(
 
         # Injeta contexto do Workspace Geral (Projetos Git, TCC, Daily Note, Áreas de Estudo)
         if any(
-            k in pergunta.lower()
+            k in query_lower
             for k in (
                 "projeto",
                 "projetos",
@@ -410,45 +542,58 @@ async def chat(
             "content": f"{temporal_info}\n\n[Mensagem Atual do Usuário]:\n{pergunta}" if temporal_info else pergunta,
         }
 
-    # Garante que payload_messages não ultrapasse o limite de contexto do modelo (8192 tokens)
     def _estimate_chars(msgs: list[dict]) -> int:
         return sum(len(str(m.get("content") or "")) + len(str(m.get("tool_calls") or "")) for m in msgs)
 
-    while _estimate_chars(payload_messages) > 18000 and len(payload_messages) > 2:
+    is_voice = raw_user_query.startswith("[Voz no PC]") or raw_user_query.startswith("[Comando por Voz no PC]")
+    router = ModelRouter.get_instance()
+    route = await router.select_route(
+        user_text=clean_user_query,
+        estimated_chars=_estimate_chars(payload_messages),
+    )
+
+    max_prompt_chars = 80000 if route.is_fallback else 18000
+    while _estimate_chars(payload_messages) > max_prompt_chars and len(payload_messages) > 2:
         payload_messages.pop(1)
 
-    # Detecta se o turno atual exige esquemas de ferramentas usando a pergunta original do usuário
-    user_query = raw_user_query
+    badge_emitted = False
+
+    def _maybe_badge(current_route: RouteDecision) -> str | None:
+        nonlocal badge_emitted
+        if current_route.is_fallback and not is_voice and not badge_emitted:
+            badge_emitted = True
+            return f"☁️ *[Fallback externo: {current_route.reason}]*\n\n"
+        return None
+
+    # Detecta se o turno atual exige esquemas de ferramentas usando apenas a intenção limpa do usuário
+    user_query = clean_user_query
     active_tools = ALL_TOOL_SCHEMAS if should_enable_tools(raw_user_query, payload_messages) else None
 
-    # Se não houver ferramentas ativas, podemos fazer streaming imediato desde o início
+    # Se não houver ferramentas ativas, faz streaming imediato desde o início
     if active_tools is None:
-        stream = await client.chat.completions.create(
-            model=MODEL_ALIAS,
-            messages=payload_messages,
-            temperature=0.2,
-            max_tokens=1000,
+        stream, route = await _create_completion_with_failover(
+            router=router,
+            route=route,
+            payload_messages=payload_messages,
+            tools=None,
             stream=True,
         )
-        async for chunk in stream:
-            token = chunk.choices[0].delta.content or ""
-            if token:
-                yield token
+        badge = _maybe_badge(route)
+        if badge:
+            yield badge
+        async for token in _stream_with_metrics(stream, route):
+            yield token
         return
 
     # 2. Loop de raciocínio (ReAct) com ferramentas ativas
     for _ in range(max_tool_steps):
-        req_kwargs = {
-            "model": MODEL_ALIAS,
-            "messages": payload_messages,
-            "temperature": 0.2,
-            "max_tokens": 1000,
-            "stream": False,
-        }
-        if active_tools is not None:
-            req_kwargs["tools"] = active_tools
-
-        response = await client.chat.completions.create(**req_kwargs)
+        response, route = await _create_completion_with_failover(
+            router=router,
+            route=route,
+            payload_messages=payload_messages,
+            tools=active_tools,
+            stream=False,
+        )
 
         response_message = response.choices[0].message
         func_name, func_args, tool_id = extrair_tool_call(response_message)
@@ -539,6 +684,9 @@ async def chat(
                 conteudo = re.sub(r"<(?:tool_call|function)[^>]*>.*", "", conteudo, flags=re.DOTALL).strip()
             if not conteudo:
                 conteudo = "Comando processado com sucesso."
+            badge = _maybe_badge(route)
+            if badge:
+                yield badge
             yield conteudo
             return
 
@@ -559,7 +707,10 @@ async def chat(
                 pass
 
         try:
-            resultado = funcao(**func_args)
+            if inspect.iscoroutinefunction(funcao):
+                resultado = await funcao(**func_args)
+            else:
+                resultado = await asyncio.to_thread(funcao, **func_args)
             try:
                 print(f"   Resultado: {resultado}")
             except Exception:
@@ -609,15 +760,15 @@ async def chat(
             )
 
     # 3. Gera resposta final em stream após executar as ferramentas
-    stream = await client.chat.completions.create(
-        model=MODEL_ALIAS,
-        messages=payload_messages,
-        temperature=0.2,
-        max_tokens=1000,
+    stream, route = await _create_completion_with_failover(
+        router=router,
+        route=route,
+        payload_messages=payload_messages,
+        tools=None,
         stream=True,
     )
-
-    async for chunk in stream:
-        token = chunk.choices[0].delta.content or ""
-        if token:
-            yield token
+    badge = _maybe_badge(route)
+    if badge:
+        yield badge
+    async for token in _stream_with_metrics(stream, route):
+        yield token

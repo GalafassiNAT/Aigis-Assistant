@@ -114,6 +114,8 @@ Para atender ao rigor acadêmico da banca da UTFPR, o trabalho apresentará expe
 4. **Métricas de Síntese Vocal:**
    - **RTF (Real-Time Factor):** Tempo de síntese dividido pela duração do áudio gerado.
 
+> **Registro Empírico Contínuo:** As medições reais coletadas neste hardware (TTFT frio vs aquecido em KV cache, vazão `tok/s`, ablações `f16` vs `q8_0` vs `-fa off`, isolamento `0-VRAM` do OCR em CPU e latências de percepção de sistema `fd`/`rg`/`TemporalStateLedger`) estão versionadas em [`docs/benchmarks/BENCHMARK_LOG.md`](benchmarks/BENCHMARK_LOG.md), [`docs/benchmarks/metrics_history.jsonl`](benchmarks/metrics_history.jsonl) e [`docs/benchmarks/system_awareness_metrics.jsonl`](benchmarks/system_awareness_metrics.jsonl).
+
 ---
 
 ## 🔄 6. Como Fazer a Transição da sua Proposta Antiga de TCC

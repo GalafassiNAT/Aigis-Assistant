@@ -29,16 +29,29 @@ flowchart TD
         ST --> Ctx[Context Manager / Dynamic Prompt]
     end
 
-    subgraph Cognition ["4. Brain & Reasoning Engine"]
-        Ctx --> LLM[llama-server: Qwen2.5-7B-Instruct]
+    subgraph Cognition ["4. Brain, Hybrid Routing & Reasoning Engine"]
+        Ctx --> RTR[ModelRouter: Local-First + Fallback]
+        RTR --> LLM[llama-server: Qwen2.5-7B-Instruct KV f16 + FA]
+        RTR -. Fallback + Privacy Redaction .-> Cloud[Optional Cloud Fallback]
         Persona[(Persona State: data/persona_state.json)] <--> Ctx
         LLM --> Tools[Tool Execution Engine]
         Tools --> PS[PowerShell / Bash Runners]
-        Tools --> FS[Filesystem & Web Tools]
+        Tools --> FS[Filesystem, Screen & Web Tools]
         Tools --> GSuite[Google Workspace: Calendar, Gmail, Drive]
     end
 
-    subgraph Memory ["5. Permanent Memory & Reflection"]
+    subgraph Vision ["5. Modular Vision & System Perception (0% GPU)"]
+        DISC -->|Image Attachment| VS[VisionService: RapidOCR CPU]
+        Tools -->|inspect_screen / analyze_image| VS
+        VS -->|Ephemeral Grim + Hyprctl| Screen[Linux Desktop / Hyprland]
+        AW[ActivityWatcher: Hyprland IPC] --> REDIS
+        AW --> PG_ACT[(Postgres: activity_sessions & task_ledger)]
+        SA[SystemAtlas: fd / rg / psutil / Docker] --> Tools
+        LEDGER[TemporalStateLedger: Past / Present / Future] -. "~120 tokens" .-> Ctx
+        VS -. Optional CPU/Cloud VLM .-> Cloud
+    end
+
+    subgraph Memory ["6. Permanent Memory & Reflection"]
         LLM -. Background Daemon (60s) .-> MW[Cognitive Reflection Worker]
         MW --> KG[(Knowledge Graph: Triplets)]
         MW --> VEC[(pgvector: FastEmbed Embeddings)]
@@ -51,7 +64,7 @@ flowchart TD
         EP -. Profiles & Episodes .-> Ctx
     end
 
-    subgraph Voice ["6. Ultra-low Latency Voice Synthesis"]
+    subgraph Voice ["7. Ultra-low Latency Voice Synthesis"]
         LLM --> TTS[Piper Dii PT-BR / Kokoro EN]
         TTS --> RVC[RVC v2 In-VRAM GPU / AMD RX 7600]
         RVC --> AudioOut[Audio Playback / Speakers]
@@ -62,10 +75,11 @@ flowchart TD
 
 ## 2. Core Modules
 
-### 2.1. Local Brain (`core/client.py`)
-- **Backend:** `llama-server` (port `8080`) serving **Qwen2.5-7B-Instruct** quantized in `Q4_K_M` with an **8192-token** context window.
-- **Reasoning Mode:** ReAct (Reasoning + Acting) via native OpenAPI Tool Schemas with regex syntax extraction fallbacks.
-- **Context-Aware Tool Router (`should_enable_tools`):** Evaluates user prompts and conversation turns to enable tools only when real action intent exists. Handles semantic negations (*"there is no email"*, *"just asking for opinion"*) to keep tools disabled and stream responses immediately in ~1s.
+### 2.1. Local Brain & Hybrid Router (`core/client.py` & `core/model_router.py`)
+- **Backend:** `llama-server` (port `8080`) serving **Qwen2.5-7B-Instruct** quantized in `Q4_K_M` with an **8192-token** context window, Flash Attention enabled (`-fa on`), `f16` KV Cache (`-ctk f16 -ctv f16`, empirically selected on RADV Vulkan over optional `q8_0` — which saves ~230 MiB VRAM at ~1 tok/s cost — and over `-fa off`), and `--cache-reuse 256` (~42.7 tok/s on full prompt and ~44.5 tok/s short-context, with 29.2x warm TTFT speedup). See [`docs/benchmarks/BENCHMARK_LOG_EN.md`](benchmarks/BENCHMARK_LOG_EN.md).
+- **Local-First Hybrid Router (`ModelRouter`):** Probes local server health with a 5s TTL cache (zero steady-state overhead). Automatically escalates to an OpenAI-compatible cloud fallback only when the local server is offline/unreachable, context size exceeds `FALLBACK_LOCAL_MAX_CHARS`, or the user explicitly requests cloud routing, applying secret redaction (`sanitize_messages_for_cloud`) and displaying a transparent badge.
+- **Reasoning Mode:** ReAct (Reasoning + Acting) via native OpenAPI Tool Schemas, non-blocking sync/async tool execution, and regex syntax extraction fallbacks.
+- **Context-Aware Tool Router (`should_enable_tools` & `strip_passive_blocks`):** Strips visual/passive perception blocks (`[Percepção Visual ...]`) and attachment metadata lines prior to intent classification, preventing keywords like *"email"* inside screenshots from triggering spurious tool calls while keeping fast ~1s streaming intact.
 - **Strictly Scoped Anti-Hallucination Interceptor:** Blocks text responses simulating actions without corresponding tool executions, strictly scoped to the exact domain requested by the user to avoid false-positive locks during conceptual discussions.
 - **Channel Differentiation (Discord vs PC Voice):** Adapts response density dynamically by interface — comprehensive, analytical, structured plans in Discord (text) and ultra-concise 1-sentence cues for PC voice loops.
 - **Dynamic Cognitive Injection Preserving KV Cache:** The system prompt (`prompts/system.md`) remains 100% static to maximize prefix KV cache reuse in `llama-server`. Dynamic cognitive context (living persona mood, user profile traits, recent episodic memory summaries, and semantic memories) is appended strictly to the tail of the final user message (`obter_contexto_cognitivo_completo()`).
@@ -79,11 +93,13 @@ flowchart TD
   - **Technical Phonetic Normalization:** Over 80 anglicisms phonetically transcribed for natural Portuguese prosody without robotic glitches.
 - **Discord Bot (`interfaces/discord_bot.py`):**
   - Continuous server presence with dedicated functional channels: `#aigis-agenda`, `#aigis-inbox`, `#aigis-feed`, `#aigis-status`.
-  - Real-time Redis synchronization and multi-turn attachment handling.
+  - Real-time Redis synchronization, automatic CPU OCR on image attachments, and code/file attachment handling.
+- **Standalone Core Daemon (`interfaces/daemon.py`):**
+  - Always-on lightweight orchestrator (<100 MB RAM, 0% GPU) running independently of `discord_bot.py` and `llama-server`. Hosts `ActivityWatcher`, periodic `SystemAtlas`/`WorkspaceHub` refreshes, `ProactiveLifeHub`, and `CognitiveWorker` coordinated via Redis lease `daemon:core_owner`.
 
-### 2.3. Unified Session & Timeline (`core/timeline.py`)
-- **Storage:** `shared_timeline` table in PostgreSQL (port `5433`).
-- **Functionality:** Ensures memory consistency between PC microphone voice commands and Discord chat interactions.
+### 2.3. Unified Session, Timeline & Temporal State Ledger (`core/timeline.py` & `core/temporal_state.py`)
+- **Storage:** `shared_timeline`, `activity_sessions`, and `task_ledger` tables in PostgreSQL (port `5433`).
+- **Functionality:** Ensures cross-interface memory coherence (`shared_timeline`) and feeds `TemporalStateLedger` — compiling **Past** (aggregated daily activity + completed tasks), **Present** (active window/project via Redis/Hyprland, mobile context, in-progress tasks, RAM/VRAM), and **Future** (`task_ledger` backlog + `daily_briefing`) with a 15s TTL cache (`~0.001ms` hit).
 - **Tool Trace Persistence:** Retains full `tool_calls` and execution results within message metadata, enabling context continuity across multiple conversational turns.
 
 ### 2.4. Proactive Life Hub & Event Bus (`core/proactive_hub.py` & `core/bus.py`)
@@ -99,6 +115,8 @@ flowchart TD
 - **Verified Email Reading (`read_email_body`):** True plaintext MIME extraction from Gmail via ID or flexible topic/urgency queries, protected by anti-hallucination guardrails.
 - **Google Drive (`search_google_drive`, `read_google_drive_file`):** Search and read documents and spreadsheets directly within the user workspace.
 - **Filesystem Tools (`create_file`, `delete_file`):** Atomic verified file operations with physical disk confirmation (`verified: true`).
+- **On-Demand Vision & Screen Inspection (`analyze_image`, `inspect_screen`):** Local CPU OCR image analysis and ephemeral Hyprland desktop capture via `grim` + `hyprctl activewindow -j` with immediate temporary file deletion in `/tmp`.
+- **System Introspection & Temporal Ledger (`inspect_machine_state`, `inspect_directory_tree`, `search_codebase`, `manage_task_ledger`, `get_activity_report`):** Real-time CPU/RAM/VRAM/Docker/port telemetry, ultra-fast directory listing via `fd`, codebase search via `rg`, `task_ledger` management, and consolidated category/project time reporting.
 - **Persistent Shell Runners:** Interactive PowerShell daemon (Windows) and isolated Bash runner (Linux) with strict timeout deadlines.
 
 ### 2.6. Permanent & Autobiographical Memory (`memory/`)
@@ -128,13 +146,17 @@ flowchart TD
   - **SFT (`data/training/aigis_sft.jsonl`):** High-quality multi-turn dialogues preserved in ChatML format.
   - **DPO (`data/training/aigis_dpo.jsonl`):** Preference pairs (`prompt`, `chosen`, `rejected`) automatically extracted whenever the user reprimands or corrects an assistant response.
 
-### 2.9. Autonomous Initiative Engine (`core/proactive_hub.py`)
-- **Spontaneous Initiative:** Aigis takes action proactively without waiting for user commands.
-- **Late-Night Sleep & Health Guardian:** Between 23:30 and 04:00, if active interactions are detected on the timeline, Aigis proactively reaches out with a caring reminder advising rest.
-- **Post-Habit Check-Ins:**
-  - ~09:00 (weekdays): Encouraging check-in regarding morning Mandarin studies.
-  - ~22:00: Progress check on daily LeetCode problem solving.
-- **Anti-Spam Locks via Redis:** Distributed TTL keys (`lock:initiative:sleep_reminder`, `lock:initiative:habit_mandarin`, etc.) ensure non-intrusive, single-fire execution.
+### 2.9. Reality-Aware Autonomous Initiative Engine (`core/proactive_hub.py`)
+- **Reality-Anchored Proactivity:** Integrates `state:current_activity` and `activity_sessions` into proactive nudges:
+  - **Late-Night Sleep & Health Guardian (23:30–04:00):** Cites the active app/project when live focus is detected and suppresses unnecessary alerts when idle.
+  - **Post-Habit Recognition (~09:00 Mandarin / ~22:00 LeetCode):** Checks logged daily `activity_sessions` first, reinforcing consistency whenever `>= 15 min` were already logged.
+  - **Focus Drift Detection (`check_focus_drift`):** Issues a gentle single-fire reminder when `>= 15 min` are spent in `lazer` during an active Google Calendar block, guarded by a Redis cooldown key (`initiative:focus_drift_*`).
+- **Anti-Spam Locks via Redis:** Distributed TTL keys (`initiative:sleep_check_*`, `initiative:mandarim_check_*`, etc.) ensure non-intrusive, single-fire execution.
+
+### 2.10. Vision Cortex & System Perception (`perception/`)
+- **Modular Vision Cortex (`perception/vision_service.py`):** CPU/RAM OCR (`RapidOCR`, 0% VRAM), line-sorted `[Percepção Visual do Anexo]` blocks, and optional escalation to `LOCAL_VLM_URL` or cloud vision fallback.
+- **System Atlas (`perception/system_atlas.py`):** Sub-10ms directory & symbol inspection (`fd`, `rg`), Git/stack project inventory, `/proc` & AMD sysfs VRAM telemetry, Docker, TCP ports, and Hyprland window snapshots.
+- **Activity Watcher (`perception/activity_watcher.py`):** Asynchronous Hyprland `.socket2.sock` listener with 15s anti-flicker session threshold, optional `config/activity_rules.json` overrides, and mobile context ingestion via `record_external_activity()`. Metrics recorded in [`docs/benchmarks/system_awareness_metrics.jsonl`](benchmarks/system_awareness_metrics.jsonl).
 
 ---
 
@@ -142,7 +164,9 @@ flowchart TD
 
 | Service | Technology | Address / Port | Role |
 | :--- | :--- | :--- | :--- |
-| **LLM Server** | llama.cpp / llama-server | `http://localhost:8080/v1` | Neural model inference (Qwen2.5-7B) |
+| **LLM Server** | llama.cpp / llama-server | `http://localhost:8080/v1` | Neural model inference (Qwen2.5-7B, KV f16 + FA) |
+| **Vision Cortex (OCR)** | RapidOCR / ONNX CPU | CPU / RAM (0% VRAM) | Discord screenshot OCR and ephemeral capture (`grim`) |
+| **Cloud Fallback** | OpenAI-compatible API (optional) | Configurable via `.env` | Seamless backup when local LLM/VLM is offline or limited |
 | **Database** | PostgreSQL 16 + pgvector | `localhost:5433` (Docker: `ai_assistant_postgres`) | Knowledge graph, vectors, and shared timeline |
 | **Event Bus & State** | Redis 7 | `localhost:6379` (Docker: `ai_assistant_redis`) | Real-time Pub/Sub and state management |
 | **Google Workspace** | Google APIs OAuth2 | Local `token.json` | Calendar, Gmail, and Drive integrations |

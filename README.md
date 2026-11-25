@@ -14,7 +14,11 @@
 
 ### A Ideia por trás da Aigis
 A maioria dos assistentes de inteligência artificial atuais reside na nuvem e opera como chatbots passivos e isolados do ambiente do usuário. O projeto **Aigis** foi idealizado para explorar um paradigma diferente:
-- **Inteligência Local e Incorporada:** Opera 100% no hardware do desenvolvedor (Linux ou Windows 11, GPU AMD Radeon RX 7600), com total privacidade e sem dependência de APIs externas de terceiros.
+- **Inteligência Local e Incorporada:** Opera 100% no hardware do desenvolvedor (Linux ou Windows 11, GPU AMD Radeon RX 7600), com total privacidade, roteamento híbrido **Local-First + Fallback Opcional** (`core/model_router.py`, com redação automática de segredos antes de sair para a nuvem) e sem *lock-in* de provedores.
+- **Córtex Visual Modular & Percepção de Sistema (0% GPU):**
+  - **Visão em CPU (`perception/vision_service.py`):** OCR local via `RapidOCR` (ONNX `CPUExecutionProvider`) em anexos do Discord e captura efêmera da tela (`inspect_screen` via `grim`) sem alocar VRAM da GPU.
+  - **Atlas de Sistema & Vigilância de Atividade (`perception/system_atlas.py`, `perception/activity_watcher.py`):** Telemetria instantânea (CPU, RAM, VRAM AMD, processos, Docker, portas), buscas sub-10ms em repositórios via `fd`/`rg`, monitoramento em tempo real via IPC do compositor (Hyprland) e **Core Daemon Always-On** (`interfaces/daemon.py`, <100 MB RAM).
+  - **Livro-Razão Temporal (`core/temporal_state.py`):** Contrato contínuo **Passado · Presente · Futuro** (`activity_sessions` + `task_ledger`) injetado de forma compacta preservando o Prefix KV Cache (`~29.2x` speedup em TTFT).
 - **Continuidade Multimodal Unificada:** Uma linha do tempo unificada em PostgreSQL (`shared_timeline`) e barramento Redis Pub/Sub (`core/bus.py`) que sincroniza a presença da assistente em tempo real (<1ms) entre comandos de voz no PC e canais do Discord.
 - **Hub Proativo & Gestão de Vida (Google Workspace):**
   - **Google Calendar:** Agendamento inteligente com resolução de linguagem natural (dias da semana), eventos recorrentes (`RRULE:FREQ=WEEKLY;BYDAY=...`), coloração temática dinâmica (`colorId`) e exclusão idempotente. Lembretes automáticos com pings no Discord (`#aigis-agenda`) 15 a 30 minutos antes de compromissos.
@@ -32,6 +36,7 @@ A maioria dos assistentes de inteligência artificial atuais reside na nuvem e o
 
 ### Documentação Detalhada
 - 📐 [Arquitetura do Sistema](docs/ARCHITECTURE.md)
+- 📊 [Registro Empírico de Benchmarks (TTFT, tok/s, VRAM, Visão & Sistema)](docs/benchmarks/BENCHMARK_LOG.md)
 - 🎓 [Proposta de Pesquisa / TCC (UTFPR)](docs/TCC_RESEARCH_PROPOSAL.md)
 - 🚀 [Guia de Operação e Setup Local](docs/OPERATION_GUIDE.md)
 - 🧠 [Plano de Fine-Tuning LoRA](docs/LORA_FINETUNING_PLAN.md)
@@ -46,7 +51,11 @@ A maioria dos assistentes de inteligência artificial atuais reside na nuvem e o
 
 ### The Vision behind Aigis
 Most modern AI assistants live in the cloud as passive, isolated text chatbots. The **Aigis** project explores a fundamentally different approach:
-- **Local & Embodied Intelligence:** Runs 100% locally on custom hardware (Linux / Windows 11, AMD Radeon RX 7600 GPU), prioritizing privacy, zero cloud subscription lock-in, and local hardware optimization.
+- **Local & Embodied Intelligence:** Runs locally on consumer hardware (Linux / Windows 11, AMD Radeon RX 7600 GPU), backed by a **Local-First Hybrid Router** (`core/model_router.py`) with optional cloud fallback and automatic secret redaction (`sanitize_messages_for_cloud`), avoiding vendor lock-in while preserving privacy.
+- **Modular Vision Cortex & System Perception (0% GPU):**
+  - **CPU Vision (`perception/vision_service.py`):** Local OCR via `RapidOCR` (ONNX `CPUExecutionProvider`) on Discord image attachments and ephemeral desktop screen inspection (`inspect_screen` via `grim`) with zero GPU VRAM allocation.
+  - **System Atlas & Activity Watcher (`perception/system_atlas.py`, `perception/activity_watcher.py`):** Instant machine telemetry (CPU, RAM, AMD VRAM, processes, Docker, ports), sub-10ms codebase/directory queries via `fd`/`rg`, real-time window focus tracking via compositor IPC (Hyprland), and a lightweight **Always-On Core Daemon** (`interfaces/daemon.py`, <100 MB RAM).
+  - **Temporal State Ledger (`core/temporal_state.py`):** Continuous **Past · Present · Future** context contract (`activity_sessions` + `task_ledger`) injected compactly at the prompt tail while preserving `llama-server` static Prefix KV Cache (`~29.2x` TTFT speedup).
 - **Unified Multimodal Timeline:** A PostgreSQL-backed session manager (`shared_timeline`) paired with a real-time Redis Pub/Sub Event Bus (`core/bus.py`) that maintains instantaneous (<1ms) conversational continuity across PC microphone voice loops and Discord channels.
 - **Proactive Life Hub & Google Workspace Hub:**
   - **Google Calendar:** Natural language date parsing (weekdays), recurrent event scheduling (`RRULE:FREQ=WEEKLY;BYDAY=...`), thematic category color coding (`colorId`), and conflict-safe deletion. Proactive alerts with owner mentions in `#aigis-agenda` 15 to 30 minutes before events.
@@ -64,6 +73,7 @@ Most modern AI assistants live in the cloud as passive, isolated text chatbots. 
 
 ### Detailed Documentation
 - 📐 [System Architecture](docs/ARCHITECTURE_EN.md)
+- 📊 [Empirical Benchmark Ledger (TTFT, tok/s, VRAM, Vision & System)](docs/benchmarks/BENCHMARK_LOG_EN.md)
 - 🎓 [Capstone & Research Proposal (UTFPR)](docs/TCC_RESEARCH_PROPOSAL_EN.md)
 - 🚀 [Local Operation & Setup Guide](docs/OPERATION_GUIDE_EN.md)
 - 🧠 [LoRA Fine-Tuning Plan](docs/LORA_FINETUNING_PLAN_EN.md)

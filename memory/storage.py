@@ -1,7 +1,7 @@
 import asyncio
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import numpy as np
@@ -68,12 +68,47 @@ class EpisodicMemory(BaseModel):
     created_at: datetime | None = None
 
 
+class ActivitySession(BaseModel):
+    """Representa um bloco consolidado de atividade no desktop ou mobile."""
+
+    id: int
+    user_id: str = "local:owner"
+    app_class: str
+    window_title: str = ""
+    category: str = "geral"
+    project: str = ""
+    source: str = "desktop"
+    started_at: datetime
+    ended_at: datetime
+    duration_seconds: int
+    is_productive: bool = True
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class TaskLedgerItem(BaseModel):
+    """Representa uma tarefa ou marco no livro-razão temporal da Aigis."""
+
+    id: int
+    user_id: str = "local:owner"
+    title: str
+    status: str = "todo"
+    category: str = "geral"
+    project: str = ""
+    due_at: datetime | None = None
+    source: str = "aigis"
+    notes: str = ""
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    completed_at: datetime | None = None
+
+
 # --- REPOSITÓRIO DE MEMÓRIA (MULTI-USER) ---
 
 
 class MemoryStorage:
     def __init__(self, db_url: str = DEFAULT_DB_URL):
         self.db_url = db_url
+        self._temporal_tables_ready = False
 
     def _get_connection(self):
         conn = psycopg.connect(self.db_url, connect_timeout=2)
@@ -420,3 +455,432 @@ class MemoryStorage:
     ) -> list[EpisodicMemory]:
         """Recupera os episódios recentes da história compartilhada com o usuário."""
         return await asyncio.to_thread(self._sync_get_recent_episodes, limit, user_id)
+
+    # --- ESTADO TEMPORAL: SESSÕES DE ATIVIDADE & TASK LEDGER ---
+
+    def _sync_ensure_temporal_tables(self) -> None:
+        if self._temporal_tables_ready:
+            return
+        with self._get_connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS activity_sessions (
+                    id SERIAL PRIMARY KEY,
+                    user_id VARCHAR(100) NOT NULL DEFAULT 'local:owner',
+                    app_class VARCHAR(120) NOT NULL,
+                    window_title TEXT DEFAULT '',
+                    category VARCHAR(50) NOT NULL DEFAULT 'geral',
+                    project VARCHAR(120) DEFAULT '',
+                    source VARCHAR(30) DEFAULT 'desktop',
+                    started_at TIMESTAMP WITH TIME ZONE NOT NULL,
+                    ended_at TIMESTAMP WITH TIME ZONE NOT NULL,
+                    duration_seconds INT NOT NULL,
+                    is_productive BOOLEAN DEFAULT TRUE,
+                    metadata JSONB DEFAULT '{}'::jsonb
+                );
+                CREATE INDEX IF NOT EXISTS idx_activity_sessions_time
+                    ON activity_sessions(user_id, started_at DESC);
+
+                CREATE TABLE IF NOT EXISTS task_ledger (
+                    id SERIAL PRIMARY KEY,
+                    user_id VARCHAR(100) NOT NULL DEFAULT 'local:owner',
+                    title VARCHAR(255) NOT NULL,
+                    status VARCHAR(30) NOT NULL DEFAULT 'todo',
+                    category VARCHAR(50) DEFAULT 'geral',
+                    project VARCHAR(120) DEFAULT '',
+                    due_at TIMESTAMP WITH TIME ZONE NULL,
+                    source VARCHAR(50) DEFAULT 'aigis',
+                    notes TEXT DEFAULT '',
+                    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+                    completed_at TIMESTAMP WITH TIME ZONE NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_task_ledger_status
+                    ON task_ledger(user_id, status, updated_at DESC);
+                """
+            )
+            conn.commit()
+        self._temporal_tables_ready = True
+
+    async def ensure_temporal_tables(self) -> None:
+        """Garante idempotentemente que `activity_sessions` e `task_ledger` existem no banco."""
+        await asyncio.to_thread(self._sync_ensure_temporal_tables)
+
+    def _sync_add_activity_session(
+        self,
+        app_class: str,
+        window_title: str,
+        category: str,
+        project: str,
+        started_at: datetime,
+        ended_at: datetime,
+        duration_seconds: int,
+        is_productive: bool,
+        source: str,
+        metadata: dict[str, Any] | None,
+        user_id: str,
+    ) -> int:
+        self._sync_ensure_temporal_tables()
+        meta_json = json.dumps(metadata or {}, ensure_ascii=False)
+        with self._get_connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO activity_sessions (
+                    user_id, app_class, window_title, category, project, source,
+                    started_at, ended_at, duration_seconds, is_productive, metadata
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id;
+                """,
+                (
+                    user_id,
+                    (app_class or "desktop")[:120],
+                    window_title or "",
+                    (category or "geral")[:50],
+                    (project or "")[:120],
+                    (source or "desktop")[:30],
+                    started_at,
+                    ended_at,
+                    int(max(0, duration_seconds)),
+                    bool(is_productive),
+                    meta_json,
+                ),
+            )
+            row_id = cur.fetchone()[0]
+            conn.commit()
+            return row_id
+
+    async def add_activity_session(
+        self,
+        app_class: str,
+        window_title: str,
+        category: str,
+        project: str,
+        started_at: datetime,
+        ended_at: datetime,
+        duration_seconds: int,
+        is_productive: bool = True,
+        source: str = "desktop",
+        metadata: dict[str, Any] | None = None,
+        user_id: str = "local:owner",
+    ) -> int:
+        """Persiste uma sessão concluída de foco/atividade no PostgreSQL."""
+        return await asyncio.to_thread(
+            self._sync_add_activity_session,
+            app_class,
+            window_title,
+            category,
+            project,
+            started_at,
+            ended_at,
+            duration_seconds,
+            is_productive,
+            source,
+            metadata,
+            user_id,
+        )
+
+    def _sync_get_activity_summary(self, days: int, user_id: str) -> dict[str, Any]:
+        self._sync_ensure_temporal_tables()
+        window_days = max(1, int(days))
+        cutoff = datetime.now().astimezone().replace(
+            hour=0, minute=0, second=0, microsecond=0
+        ) - timedelta(days=window_days - 1)
+
+        with self._get_connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT app_class, window_title, category, project, source,
+                       started_at, ended_at, duration_seconds, is_productive
+                FROM activity_sessions
+                WHERE user_id = %s AND started_at >= %s
+                ORDER BY ended_at DESC, id DESC;
+                """,
+                (user_id, cutoff),
+            )
+            rows = cur.fetchall()
+
+        by_category: dict[str, int] = {}
+        by_project: dict[str, int] = {}
+        productive_seconds = 0
+        leisure_seconds = 0
+        total_seconds = 0
+        recent_sessions: list[dict[str, Any]] = []
+
+        for r in rows:
+            app_cls, title, cat, proj, src, started_at, ended_at, dur, is_prod = r
+            dur_int = int(dur or 0)
+            total_seconds += dur_int
+            by_category[cat] = by_category.get(cat, 0) + dur_int
+            if proj:
+                by_project[proj] = by_project.get(proj, 0) + dur_int
+            if is_prod:
+                productive_seconds += dur_int
+            elif cat == "lazer":
+                leisure_seconds += dur_int
+
+            if len(recent_sessions) < 5:
+                recent_sessions.append(
+                    {
+                        "app_class": app_cls,
+                        "window_title": title,
+                        "category": cat,
+                        "project": proj,
+                        "source": src,
+                        "started_at": started_at.isoformat() if started_at else "",
+                        "ended_at": ended_at.isoformat() if ended_at else "",
+                        "duration_seconds": dur_int,
+                        "is_productive": bool(is_prod),
+                    }
+                )
+
+        by_category_sorted = dict(sorted(by_category.items(), key=lambda kv: kv[1], reverse=True))
+        by_project_sorted = dict(sorted(by_project.items(), key=lambda kv: kv[1], reverse=True))
+        return {
+            "days": window_days,
+            "total_seconds": total_seconds,
+            "productive_seconds": productive_seconds,
+            "leisure_seconds": leisure_seconds,
+            "by_category": by_category_sorted,
+            "by_project": by_project_sorted,
+            "session_count": len(rows),
+            "recent_sessions": recent_sessions,
+        }
+
+    async def get_activity_summary(
+        self, days: int = 1, user_id: str = "local:owner"
+    ) -> dict[str, Any]:
+        """Agrega sessões de atividade por categoria e projeto dentro da janela especificada."""
+        return await asyncio.to_thread(self._sync_get_activity_summary, days, user_id)
+
+    def _sync_add_or_update_task(
+        self,
+        title: str,
+        status: str,
+        category: str,
+        project: str,
+        due_at: datetime | None,
+        source: str,
+        notes: str,
+        user_id: str,
+    ) -> int:
+        self._sync_ensure_temporal_tables()
+        clean_title = (title or "").strip()[:255]
+        clean_status = (status or "todo").strip().lower()
+        if clean_status not in ("todo", "in_progress", "done", "deferred"):
+            clean_status = "todo"
+
+        with self._get_connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id FROM task_ledger
+                WHERE user_id = %s AND status != 'done' AND title ILIKE %s
+                ORDER BY updated_at DESC LIMIT 1;
+                """,
+                (user_id, clean_title),
+            )
+            existing = cur.fetchone()
+            if existing:
+                task_id = existing[0]
+                cur.execute(
+                    """
+                    UPDATE task_ledger
+                    SET status = %s,
+                        category = %s,
+                        project = %s,
+                        due_at = COALESCE(%s, due_at),
+                        notes = CASE WHEN %s != '' THEN %s ELSE notes END,
+                        updated_at = CURRENT_TIMESTAMP,
+                        completed_at = CASE
+                            WHEN %s = 'done' THEN COALESCE(completed_at, CURRENT_TIMESTAMP)
+                            ELSE NULL
+                        END
+                    WHERE id = %s;
+                    """,
+                    (
+                        clean_status,
+                        (category or "geral")[:50],
+                        (project or "")[:120],
+                        due_at,
+                        notes or "",
+                        notes or "",
+                        clean_status,
+                        task_id,
+                    ),
+                )
+                conn.commit()
+                return task_id
+
+            cur.execute(
+                """
+                INSERT INTO task_ledger (
+                    user_id, title, status, category, project, due_at, source, notes, completed_at
+                )
+                VALUES (
+                    %s, %s, %s, %s, %s, %s, %s, %s,
+                    CASE WHEN %s = 'done' THEN CURRENT_TIMESTAMP ELSE NULL END
+                )
+                RETURNING id;
+                """,
+                (
+                    user_id,
+                    clean_title,
+                    clean_status,
+                    (category or "geral")[:50],
+                    (project or "")[:120],
+                    due_at,
+                    (source or "aigis")[:50],
+                    notes or "",
+                    clean_status,
+                ),
+            )
+            new_id = cur.fetchone()[0]
+            conn.commit()
+            return new_id
+
+    async def add_or_update_task(
+        self,
+        title: str,
+        status: str = "todo",
+        category: str = "geral",
+        project: str = "",
+        due_at: datetime | None = None,
+        source: str = "aigis",
+        notes: str = "",
+        user_id: str = "local:owner",
+    ) -> int:
+        """Cria ou atualiza uma tarefa acordada no `task_ledger`."""
+        return await asyncio.to_thread(
+            self._sync_add_or_update_task,
+            title,
+            status,
+            category,
+            project,
+            due_at,
+            source,
+            notes,
+            user_id,
+        )
+
+    def _sync_update_task_status(
+        self,
+        task_id: int | None,
+        title_query: str | None,
+        status: str,
+        notes: str | None,
+        user_id: str,
+    ) -> dict[str, Any]:
+        self._sync_ensure_temporal_tables()
+        clean_status = (status or "done").strip().lower()
+        if clean_status not in ("todo", "in_progress", "done", "deferred"):
+            return {"success": False, "error": f"Status inválido: {status}"}
+
+        with self._get_connection() as conn, conn.cursor() as cur:
+            row = None
+            if task_id:
+                cur.execute(
+                    "SELECT id, title FROM task_ledger WHERE id = %s AND user_id = %s;",
+                    (int(task_id), user_id),
+                )
+                row = cur.fetchone()
+            elif title_query and title_query.strip():
+                cur.execute(
+                    """
+                    SELECT id, title FROM task_ledger
+                    WHERE user_id = %s AND title ILIKE %s
+                    ORDER BY (status = 'done') ASC, updated_at DESC LIMIT 1;
+                    """,
+                    (user_id, f"%{title_query.strip()}%"),
+                )
+                row = cur.fetchone()
+
+            if not row:
+                return {
+                    "success": False,
+                    "error": f"Tarefa não localizada (id={task_id}, query='{title_query or ''}').",
+                }
+
+            target_id, target_title = row
+            cur.execute(
+                """
+                UPDATE task_ledger
+                SET status = %s,
+                    notes = COALESCE(%s, notes),
+                    updated_at = CURRENT_TIMESTAMP,
+                    completed_at = CASE
+                        WHEN %s = 'done' THEN COALESCE(completed_at, CURRENT_TIMESTAMP)
+                        ELSE NULL
+                    END
+                WHERE id = %s;
+                """,
+                (clean_status, notes, clean_status, target_id),
+            )
+            conn.commit()
+            return {"success": True, "id": target_id, "title": target_title, "status": clean_status}
+
+    async def update_task_status(
+        self,
+        task_id: int | None = None,
+        title_query: str | None = None,
+        status: str = "done",
+        notes: str | None = None,
+        user_id: str = "local:owner",
+    ) -> dict[str, Any]:
+        """Atualiza o status de uma tarefa por ID ou trecho do título."""
+        return await asyncio.to_thread(
+            self._sync_update_task_status, task_id, title_query, status, notes, user_id
+        )
+
+    def _sync_list_tasks(
+        self, status: str | None, limit: int, user_id: str
+    ) -> list[TaskLedgerItem]:
+        self._sync_ensure_temporal_tables()
+        with self._get_connection() as conn, conn.cursor() as cur:
+            if status:
+                cur.execute(
+                    """
+                    SELECT id, user_id, title, status, category, project, due_at,
+                           source, notes, created_at, updated_at, completed_at
+                    FROM task_ledger
+                    WHERE user_id = %s AND status = %s
+                    ORDER BY completed_at DESC NULLS LAST, updated_at DESC, id DESC
+                    LIMIT %s;
+                    """,
+                    (user_id, status.strip().lower(), int(limit)),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT id, user_id, title, status, category, project, due_at,
+                           source, notes, created_at, updated_at, completed_at
+                    FROM task_ledger
+                    WHERE user_id = %s
+                    ORDER BY updated_at DESC, id DESC
+                    LIMIT %s;
+                    """,
+                    (user_id, int(limit)),
+                )
+            rows = cur.fetchall()
+            return [
+                TaskLedgerItem(
+                    id=r[0],
+                    user_id=r[1],
+                    title=r[2],
+                    status=r[3],
+                    category=r[4] or "geral",
+                    project=r[5] or "",
+                    due_at=r[6],
+                    source=r[7] or "aigis",
+                    notes=r[8] or "",
+                    created_at=r[9],
+                    updated_at=r[10],
+                    completed_at=r[11],
+                )
+                for r in rows
+            ]
+
+    async def list_tasks(
+        self, status: str | None = None, limit: int = 15, user_id: str = "local:owner"
+    ) -> list[TaskLedgerItem]:
+        """Lista tarefas no `task_ledger` filtradas opcionalmente por status."""
+        return await asyncio.to_thread(self._sync_list_tasks, status, limit, user_id)

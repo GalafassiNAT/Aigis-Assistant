@@ -61,3 +61,39 @@ CREATE TABLE IF NOT EXISTS memory_worker_state (
 CREATE INDEX IF NOT EXISTS memories_embedding_idx 
 ON memories 
 USING hnsw (embedding vector_cosine_ops);
+
+-- Tabela de Sessões de Atividade (Desktop Hyprland IPC + Mobile)
+CREATE TABLE IF NOT EXISTS activity_sessions (
+    id SERIAL PRIMARY KEY,
+    user_id VARCHAR(100) NOT NULL DEFAULT 'local:owner',
+    app_class VARCHAR(120) NOT NULL,
+    window_title TEXT DEFAULT '',
+    category VARCHAR(50) NOT NULL DEFAULT 'geral',
+    project VARCHAR(120) DEFAULT '',
+    source VARCHAR(30) DEFAULT 'desktop',
+    started_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    ended_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    duration_seconds INT NOT NULL,
+    is_productive BOOLEAN DEFAULT TRUE,
+    metadata JSONB DEFAULT '{}'::jsonb
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_sessions_time ON activity_sessions(user_id, started_at DESC);
+
+-- Tabela de Tarefas e Compromissos Acordados (TemporalStateLedger: Passado / Presente / Futuro)
+CREATE TABLE IF NOT EXISTS task_ledger (
+    id SERIAL PRIMARY KEY,
+    user_id VARCHAR(100) NOT NULL DEFAULT 'local:owner',
+    title VARCHAR(255) NOT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'todo',
+    category VARCHAR(50) DEFAULT 'geral',
+    project VARCHAR(120) DEFAULT '',
+    due_at TIMESTAMP WITH TIME ZONE NULL,
+    source VARCHAR(50) DEFAULT 'aigis',
+    notes TEXT DEFAULT '',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    completed_at TIMESTAMP WITH TIME ZONE NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_task_ledger_status ON task_ledger(user_id, status, updated_at DESC);

@@ -18,6 +18,7 @@ from dotenv import load_dotenv
 from loguru import logger
 from openai import AsyncOpenAI
 
+from core.model_router import ModelRouter, sanitize_messages_for_cloud
 from core.persona import PersonaManager
 from memory.dataset_curator import DatasetCurator
 from memory.embeddings import get_embedding
@@ -120,16 +121,37 @@ def _get_unprocessed_timeline(last_id: int, limit: int = 15) -> list[dict[str, A
 
 async def extract_cognitive_insights(dialogue_text: str) -> dict[str, Any]:
     """Chama o LLM local para extrair perfil, fatos, episódios e alinhamentos."""
+    router = ModelRouter.get_instance()
+    active_client = client
+    active_model = MODEL_ALIAS
+    is_cloud = False
+
+    if not await router.is_local_llm_available():
+        if router.allow_background_worker and router.is_fallback_configured():
+            fb = router.get_fallback_route(reason="local_offline")
+            if fb is None:
+                return {}
+            active_client = fb.client
+            active_model = fb.model
+            is_cloud = True
+        else:
+            logger.debug("[CognitiveWorker] LLM local offline; ciclo em background adiado.")
+            return {}
+
+    payload_msgs = [
+        {"role": "system", "content": COGNITIVE_EXTRACTION_PROMPT},
+        {
+            "role": "user",
+            "content": f"Analise o seguinte trecho da linha do tempo recente:\n\n{dialogue_text}",
+        },
+    ]
+    if is_cloud:
+        payload_msgs = sanitize_messages_for_cloud(payload_msgs)
+
     try:
-        resp = await client.chat.completions.create(
-            model=MODEL_ALIAS,
-            messages=[
-                {"role": "system", "content": COGNITIVE_EXTRACTION_PROMPT},
-                {
-                    "role": "user",
-                    "content": f"Analise o seguinte trecho da linha do tempo recente:\n\n{dialogue_text}",
-                },
-            ],
+        resp = await active_client.chat.completions.create(
+            model=active_model,
+            messages=payload_msgs,
             temperature=0.1,
             max_tokens=800,
         )

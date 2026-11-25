@@ -22,9 +22,11 @@ from core.bus import CH_DISCORD_EVENTS, CH_PROACTIVE_ALERTS, EventBus
 from core.client import chat, load_system_prompt
 from core.context import ContextManager, UserContext
 from core.discord_hub import DiscordHub
+from core.model_router import LocalModelOfflineError
 from core.proactive_hub import ProactiveLifeHub
 from core.timeline import INBOX_DIR, SharedSession
 from memory.storage import MemoryStorage
+from perception.vision_service import VisionService, is_image_file
 
 load_dotenv()
 
@@ -190,13 +192,19 @@ async def on_ready():
 
     await bus.subscribe(CH_PROACTIVE_ALERTS, _handle_proactive_event)
 
-    # 4. Worker contínuo de checagem de lembretes, emails e iniciativas (roda a cada 60s em background)
+    # 4. Worker contínuo de checagem de lembretes, emails, iniciativas e desvio de foco (roda a cada 60s em background)
+    async def _is_external_core_daemon_active() -> bool:
+        lease = await bus.get_state("daemon:core_owner")
+        return isinstance(lease, dict) and lease.get("pid") not in (None, os.getpid())
+
     async def _reminder_daemon():
         while True:
             try:
-                await proactive_hub.check_upcoming_reminders_and_ping()
-                await proactive_hub.check_new_emails_and_notify()
-                await proactive_hub.check_autonomous_initiative()
+                if not await _is_external_core_daemon_active():
+                    await proactive_hub.check_upcoming_reminders_and_ping()
+                    await proactive_hub.check_new_emails_and_notify()
+                    await proactive_hub.check_autonomous_initiative()
+                    await proactive_hub.check_focus_drift()
             except Exception as e:
                 logger.debug(f"[DiscordDaemon] Erro ao checar lembretes/emails/iniciativas: {e}")
             await asyncio.sleep(60)
@@ -210,7 +218,8 @@ async def on_ready():
         while True:
             await asyncio.sleep(60)
             try:
-                await process_timeline_batch()
+                if not await _is_external_core_daemon_active():
+                    await process_timeline_batch()
             except Exception as e:
                 logger.debug(f"[CognitiveDaemon] Erro no processamento cognitivo: {e}")
 
@@ -271,10 +280,14 @@ async def on_message(message: discord.Message):
     if not (is_dm or is_dedicated or is_mentioned or is_heuristic or has_attachments):
         return
 
+    # Limpa menção antes de processar anexos para passar a legenda ao módulo de visão
+    clean_caption = message.clean_content.replace(f"@{client.user.name}", "").strip()
+
     # Processa anexos se houver
     anexos_desc = []
     anexos_meta = []
     if message.attachments:
+        vision_service = VisionService.get_instance()
         for att in message.attachments:
             safe_name = f"{int(time.time())}_{att.filename}"
             caminho_local = INBOX_DIR / safe_name
@@ -282,8 +295,21 @@ async def on_message(message: discord.Message):
                 await att.save(str(caminho_local))
                 tamanho_kb = att.size / 1024
                 snippet = ""
-                # Se for arquivo de texto/código ou imagem, adiciona prévia
-                if att.content_type and any(
+                meta_item = {
+                    "filename": att.filename,
+                    "file_path": str(caminho_local),
+                    "size": att.size,
+                }
+
+                if is_image_file(att.filename, att.content_type):
+                    vision_res = await vision_service.analyze_image(
+                        caminho_local,
+                        question=clean_caption or None,
+                    )
+                    snippet = f"\n{vision_res.to_prompt_block()}"
+                    meta_item["engine_used"] = vision_res.engine_used
+                    meta_item["ocr_chars"] = len(vision_res.ocr_text or "")
+                elif att.content_type and any(
                     t in att.content_type for t in ["text", "json", "python", "javascript", "csv"]
                 ):
                     try:
@@ -297,18 +323,11 @@ async def on_message(message: discord.Message):
                 anexos_desc.append(
                     f"- Anexo: {att.filename} ({tamanho_kb:.1f} KB) salvo em `{caminho_local}`{snippet}"
                 )
-                anexos_meta.append(
-                    {
-                        "filename": att.filename,
-                        "file_path": str(caminho_local),
-                        "size": att.size,
-                    }
-                )
+                anexos_meta.append(meta_item)
             except Exception as e:
                 anexos_desc.append(f"- Anexo {att.filename}: Falha ao salvar ({e})")
 
-    # Limpa menção caso presente
-    conteudo = message.clean_content.replace(f"@{client.user.name}", "").strip()
+    conteudo = clean_caption
     if anexos_desc:
         conteudo = (conteudo + "\n" if conteudo else "") + "\n".join(anexos_desc)
 
@@ -336,27 +355,35 @@ async def on_message(message: discord.Message):
         last_edit_time = 0.0
         tools_executed = []
 
-        async for token in chat(
-            context.get_messages(),
-            user_id=context.user.user_id,
-            executed_tools_collector=tools_executed,
-        ):
-            resposta_tokens.append(token)
-            agora = asyncio.get_event_loop().time()
+        try:
+            async for token in chat(
+                context.get_messages(),
+                user_id=context.user.user_id,
+                executed_tools_collector=tools_executed,
+            ):
+                resposta_tokens.append(token)
+                agora = asyncio.get_event_loop().time()
 
-            current_text = "".join(resposta_tokens)
-            if not sent_message and current_text.strip():
-                sent_message = await message.reply(current_text + " ▌")
-                last_edit_time = agora
-            elif sent_message and (agora - last_edit_time) > 1.2:
-                try:
-                    await sent_message.edit(content=current_text + " ▌")
+                current_text = "".join(resposta_tokens)
+                if not sent_message and current_text.strip():
+                    sent_message = await message.reply(current_text + " ▌")
                     last_edit_time = agora
-                except Exception:
-                    pass
+                elif sent_message and (agora - last_edit_time) > 1.2:
+                    try:
+                        await sent_message.edit(content=current_text + " ▌")
+                        last_edit_time = agora
+                    except Exception:
+                        pass
+        except LocalModelOfflineError as e:
+            await message.reply(f"⚠️ {e}")
+            return
 
         resposta_completa = "".join(resposta_tokens).strip()
-        resposta_completa = re.sub(r"`(?:create_calendar_event|read_email_body|create_file|delete_file|execute_command)\([^`]*\)`", "", resposta_completa).strip()
+        resposta_completa = re.sub(
+            r"`(?:create_calendar_event|read_email_body|create_file|delete_file|execute_command|analyze_image|inspect_screen|inspect_machine_state|inspect_directory_tree|search_codebase|manage_task_ledger|get_activity_report)\([^`]*\)`",
+            "",
+            resposta_completa,
+        ).strip()
         if not resposta_completa:
             resposta_completa = "Não obtive resposta do modelo."
 

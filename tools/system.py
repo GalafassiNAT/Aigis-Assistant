@@ -929,6 +929,152 @@ def read_email_body(email_id: str | None = None, subject_query: str | None = Non
         return json.dumps({"success": False, "error": f"Erro ao ler corpo do email: {e}"}, ensure_ascii=False)
 
 
+async def analyze_image(path: str, question: str = "", use_fallback: bool = False) -> str:
+    """Analisa uma imagem local (OCR CPU + VLM/fallback opcional) respondendo à pergunta opcional."""
+    from perception.vision_service import VisionService
+
+    result = await VisionService.get_instance().analyze_image(
+        path,
+        question=question or None,
+        prefer_fallback=bool(use_fallback),
+    )
+    return result.to_tool_json()
+
+
+async def inspect_screen(question: str = "", use_fallback: bool = False) -> str:
+    """Captura a tela atual momentaneamente no Hyprland/Linux, extrai janela + conteúdo visual e apaga o arquivo."""
+    from perception.vision_service import VisionService
+
+    result = await VisionService.get_instance().capture_and_inspect_screen(
+        question=question or None,
+        prefer_fallback=bool(use_fallback),
+    )
+    return result.to_tool_json()
+
+
+async def inspect_machine_state(top_n_procs: int = 8) -> str:
+    """Lê telemetria em tempo real de CPU, RAM, VRAM AMD, processos, Docker, portas e janelas Hyprland."""
+    import asyncio as _asyncio
+
+    from perception.system_atlas import SystemAtlas
+
+    data = await _asyncio.to_thread(SystemAtlas.get_instance().inspect_machine_state, top_n_procs)
+    return json.dumps(data, ensure_ascii=False)
+
+
+async def inspect_directory_tree(path: str = ".", max_depth: int = 3) -> str:
+    """Lista rapidamente a árvore de pastas e arquivos de um diretório usando `fd`."""
+    import asyncio as _asyncio
+
+    from perception.system_atlas import SystemAtlas
+
+    data = await _asyncio.to_thread(
+        SystemAtlas.get_instance().inspect_directory_tree, path, max_depth
+    )
+    return json.dumps(data, ensure_ascii=False)
+
+
+async def search_codebase(query: str, root: str = "", file_glob: str = "") -> str:
+    """Busca símbolos ou trechos de texto em arquivos/projetos via `ripgrep`."""
+    import asyncio as _asyncio
+
+    from perception.system_atlas import SystemAtlas
+
+    data = await _asyncio.to_thread(
+        SystemAtlas.get_instance().search_codebase,
+        query,
+        root or None,
+        file_glob or None,
+    )
+    return json.dumps(data, ensure_ascii=False)
+
+
+async def manage_task_ledger(
+    action: str,
+    title: str = "",
+    status: str = "",
+    category: str = "geral",
+    project: str = "",
+    notes: str = "",
+    task_id: int = 0,
+) -> str:
+    """Gerencia o plano/backlog contínuo (Passado/Presente/Futuro) da Aigis no `task_ledger`."""
+    from core.temporal_state import TemporalStateLedger
+    from memory.storage import MemoryStorage
+
+    storage = MemoryStorage()
+    act = (action or "").strip().lower()
+
+    if act == "list":
+        items = await storage.list_tasks(status=status.strip().lower() or None, limit=15)
+        return json.dumps(
+            {
+                "success": True,
+                "count": len(items),
+                "tasks": [
+                    {
+                        "id": t.id,
+                        "title": t.title,
+                        "status": t.status,
+                        "category": t.category,
+                        "project": t.project,
+                        "notes": t.notes,
+                    }
+                    for t in items
+                ],
+            },
+            ensure_ascii=False,
+        )
+
+    if act == "add":
+        if not title.strip():
+            return json.dumps({"success": False, "error": "Título obrigatório para 'add'."}, ensure_ascii=False)
+        new_id = await storage.add_or_update_task(
+            title=title,
+            status=status or "todo",
+            category=category or "geral",
+            project=project or "",
+            notes=notes or "",
+        )
+        TemporalStateLedger.get_instance().invalidate_cache()
+        return json.dumps({"success": True, "id": new_id, "title": title, "status": status or "todo"}, ensure_ascii=False)
+
+    status_map = {"start": "in_progress", "complete": "done", "defer": "deferred"}
+    if act in status_map:
+        target_status = status_map[act]
+        res = await storage.update_task_status(
+            task_id=task_id or None,
+            title_query=title or None,
+            status=target_status,
+            notes=notes or None,
+        )
+        if not res.get("success") and act == "start" and title.strip():
+            new_id = await storage.add_or_update_task(
+                title=title,
+                status="in_progress",
+                category=category or "geral",
+                project=project or "",
+                notes=notes or "",
+            )
+            res = {"success": True, "id": new_id, "title": title, "status": "in_progress"}
+        if res.get("success"):
+            TemporalStateLedger.get_instance().invalidate_cache()
+        return json.dumps(res, ensure_ascii=False)
+
+    return json.dumps(
+        {"success": False, "error": f"Ação inválida '{action}'. Use: add, start, complete, defer ou list."},
+        ensure_ascii=False,
+    )
+
+
+async def get_activity_report(days: int = 1) -> str:
+    """Retorna tempo consolidado por categoria/projeto (desktop e mobile) nos últimos N dias."""
+    from memory.storage import MemoryStorage
+
+    summary = await MemoryStorage().get_activity_summary(days=days)
+    return json.dumps({"success": True, **summary}, ensure_ascii=False)
+
+
 # 2. Schemas JSON para Tool Calling
 
 LIST_FILES_SCHEMA = {
@@ -1218,6 +1364,177 @@ READ_EMAIL_BODY_SCHEMA = {
     },
 }
 
+ANALYZE_IMAGE_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "analyze_image",
+        "description": "Analisa uma imagem ou print salvo no disco usando OCR local em CPU (0% VRAM) e descrição visual opcional via VLM/fallback.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Caminho do arquivo de imagem no disco (ex: 'data/inbox/print.png').",
+                },
+                "question": {
+                    "type": "string",
+                    "description": "Pergunta específica ou foco de análise sobre a imagem (opcional).",
+                },
+                "use_fallback": {
+                    "type": "boolean",
+                    "description": "Se true, força análise semântica aprofundada via VLM/nuvem quando disponível (opcional).",
+                },
+            },
+            "required": ["path"],
+        },
+    },
+}
+
+INSPECT_SCREEN_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "inspect_screen",
+        "description": "Captura momentaneamente a tela atual do desktop Linux (Hyprland/Wayland), identifica a janela ativa e lê o conteúdo visual/textual com limpeza imediata do snapshot.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "question": {
+                    "type": "string",
+                    "description": "O que observar ou responder sobre a tela atual (opcional).",
+                },
+                "use_fallback": {
+                    "type": "boolean",
+                    "description": "Se true, solicita interpretação visual detalhada via VLM/nuvem quando disponível (opcional).",
+                },
+            },
+        },
+    },
+}
+
+INSPECT_MACHINE_STATE_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "inspect_machine_state",
+        "description": "Obtém telemetria instantânea do sistema: CPU, RAM, VRAM AMD, processos com maior consumo, containers Docker ativos, portas TCP e janelas Hyprland.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "top_n_procs": {
+                    "type": "integer",
+                    "description": "Quantidade de processos principais ordenados por RAM (padrão: 8).",
+                },
+            },
+        },
+    },
+}
+
+INSPECT_DIRECTORY_TREE_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "inspect_directory_tree",
+        "description": "Mapeia rapidamente a estrutura de diretórios e arquivos usando `fd` respeitando `.gitignore`.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Caminho do diretório raiz a mapear (padrão: '.').",
+                },
+                "max_depth": {
+                    "type": "integer",
+                    "description": "Profundidade máxima de diretórios (padrão: 3).",
+                },
+            },
+        },
+    },
+}
+
+SEARCH_CODEBASE_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "search_codebase",
+        "description": "Pesquisa rápida via ripgrep (`rg`) por funções, símbolos ou textos dentro do repositório ou projeto.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Texto ou expressão de busca no código.",
+                },
+                "root": {
+                    "type": "string",
+                    "description": "Diretório raiz da busca (opcional; padrão diretório atual).",
+                },
+                "file_glob": {
+                    "type": "string",
+                    "description": "Filtro opcional de arquivos (ex: '*.py', '*.md').",
+                },
+            },
+            "required": ["query"],
+        },
+    },
+}
+
+MANAGE_TASK_LEDGER_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "manage_task_ledger",
+        "description": "Gerencia tarefas e planos acordados (Passado/Presente/Futuro) no livro-razão temporal (`add`, `start`, `complete`, `defer`, `list`).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["add", "start", "complete", "defer", "list"],
+                    "description": "Operação desejada no ledger de tarefas.",
+                },
+                "title": {
+                    "type": "string",
+                    "description": "Título ou trecho do título da tarefa.",
+                },
+                "status": {
+                    "type": "string",
+                    "description": "Filtro opcional em `list` ou status inicial em `add` (`todo`, `in_progress`, `done`, `deferred`).",
+                },
+                "category": {
+                    "type": "string",
+                    "description": "Categoria (ex: desenvolvimento, estudo, habito, geral).",
+                },
+                "project": {
+                    "type": "string",
+                    "description": "Nome do projeto relacionado (opcional).",
+                },
+                "notes": {
+                    "type": "string",
+                    "description": "Notas contextuais adicionais (opcional).",
+                },
+                "task_id": {
+                    "type": "integer",
+                    "description": "ID numérico exato da tarefa (opcional).",
+                },
+            },
+            "required": ["action"],
+        },
+    },
+}
+
+GET_ACTIVITY_REPORT_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "get_activity_report",
+        "description": "Consulta o relatório consolidado de tempo gasto por categoria e projeto (desenvolvimento, estudo, hábito, lazer) nos últimos N dias.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "days": {
+                    "type": "integer",
+                    "description": "Quantidade de dias retroativos (padrão: 1 = hoje).",
+                },
+            },
+        },
+    },
+}
+
 AVAILABLE_TOOLS = {
     "list_files": list_files,
     "read_file": read_file,
@@ -1233,6 +1550,13 @@ AVAILABLE_TOOLS = {
     "search_google_drive": search_google_drive,
     "read_google_drive_file": read_google_drive_file,
     "read_email_body": read_email_body,
+    "analyze_image": analyze_image,
+    "inspect_screen": inspect_screen,
+    "inspect_machine_state": inspect_machine_state,
+    "inspect_directory_tree": inspect_directory_tree,
+    "search_codebase": search_codebase,
+    "manage_task_ledger": manage_task_ledger,
+    "get_activity_report": get_activity_report,
 }
 
 ALL_TOOL_SCHEMAS = [
@@ -1249,4 +1573,11 @@ ALL_TOOL_SCHEMAS = [
     SEARCH_GOOGLE_DRIVE_SCHEMA,
     READ_GOOGLE_DRIVE_FILE_SCHEMA,
     READ_EMAIL_BODY_SCHEMA,
+    ANALYZE_IMAGE_SCHEMA,
+    INSPECT_SCREEN_SCHEMA,
+    INSPECT_MACHINE_STATE_SCHEMA,
+    INSPECT_DIRECTORY_TREE_SCHEMA,
+    SEARCH_CODEBASE_SCHEMA,
+    MANAGE_TASK_LEDGER_SCHEMA,
+    GET_ACTIVITY_REPORT_SCHEMA,
 ]

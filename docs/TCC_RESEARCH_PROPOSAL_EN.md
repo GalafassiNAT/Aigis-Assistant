@@ -114,6 +114,8 @@ To satisfy UTFPR capstone committee standards, the work will provide empirical b
 4. **Vocal Synthesis Performance:**
    - **RTF (Real-Time Factor):** Synthesis time divided by audio duration.
 
+> **Continuous Empirical Ledger:** Live benchmark measurements captured on target consumer hardware (cold vs cached TTFT, sustained `tok/s`, `f16` vs `q8_0` vs `-fa off` KV/attention ablations, `0-VRAM` CPU OCR isolation, and `fd`/`rg`/`TemporalStateLedger` system awareness latencies) are tracked in [`docs/benchmarks/BENCHMARK_LOG_EN.md`](benchmarks/BENCHMARK_LOG_EN.md), [`docs/benchmarks/metrics_history.jsonl`](benchmarks/metrics_history.jsonl), and [`docs/benchmarks/system_awareness_metrics.jsonl`](benchmarks/system_awareness_metrics.jsonl).
+
 ---
 
 ## 📚 6. Preliminary Academic References
