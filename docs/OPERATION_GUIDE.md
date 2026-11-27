@@ -42,11 +42,15 @@ Para habilitar o Google Calendar, Gmail inteligente e Google Drive:
 Em um terminal dedicado, inicie o `llama-server` apontando para o modelo Qwen2.5 (padrão `LLAMA_PROFILE=fast`: KV Cache `f16` + Flash Attention `-fa on` + `--cache-reuse 256` para máxima vazão; opcionalmente use `LLAMA_KV_CACHE_TYPE=q8_0` para economizar ~230 MiB de VRAM):
 ```bash
 ./start_brain.sh
-# Perfil MoE Híbrido (Attention/KV na GPU + Experts na CPU/RAM):
-# Ex. Gemma 4 26B-A4B QAT sem thinking (~28 tok/s, Warm TTFT ~418ms, 10L GPU / 20L CPU):
+# Perfil Router (RECOMENDADO — Hot-Swap NVMe <-> VRAM automatico, 0 MB VRAM no idle):
+# LLAMA_PROFILE=router ./start_brain.sh
+# Presets definidos em models_preset.ini:
+#   - qwen-coder      (Qwen2.5-7B 100% GPU: ~42.7 tok/s, Warm TTFT ~144 ms)
+#   - aigis-deep      (Gemma 4 26B-A4B QAT sem thinking: ~28.0 tok/s, Warm TTFT ~418 ms, tool calling verificado)
+#   - aigis-think     (Gemma 4 26B-A4B QAT com thinking ON: ideal para consolidacao/arquitetura profunda)
+#   - aigis-qwen3-moe (Qwen3-30B-A3B: ~23.3 tok/s, 12L GPU / 36L CPU)
+# Perfil MoE dedicado (manual):
 # LLAMA_PROFILE=moe LLAMA_CPU_MOE=20 LLAMA_REASONING=off LLAMA_REASONING_BUDGET=0 ./start_brain.sh
-# Ex. Qwen3-30B-A3B-Instruct-2507 (~23.3 tok/s, 12L GPU / 36L CPU):
-# LLAMA_PROFILE=moe LLAMA_MODEL_PATH=models/Qwen3-30B-A3B-Instruct-2507-UD-Q4_K_XL.gguf LLAMA_CPU_MOE=36 ./start_brain.sh
 # Ou no Windows:
 # .\start_brain.ps1
 ```

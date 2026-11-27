@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Script de inicializacao do LLM Brain da Aigis no Linux (Vulkan / Flash Attention)
-# Suporta dois perfis via LLAMA_PROFILE:
-#   - fast (padrao): Qwen2.5-7B 100% na VRAM da GPU (f16 KV + FA ON + cache-reuse 256)
-#   - moe          : Modelo MoE grande hibrido (Attention/KV na GPU + Experts na CPU/RAM)
+# Suporta tres perfis via LLAMA_PROFILE:
+#   - fast   (padrao): Qwen2.5-7B 100% na VRAM da GPU (f16 KV + FA ON + cache-reuse 256)
+#   - moe            : Modelo MoE grande hibrido (Attention/KV na GPU + Experts na CPU/RAM)
+#   - router         : Modo Router nativo (--models-preset + --models-max 1 + hot-swap NVMe<->VRAM)
 
 set -e
 
@@ -42,6 +43,30 @@ if [ -z "$LLAMA_BIN" ]; then
         echo "Defina LLAMA_SERVER_BIN=/caminho/para/llama-server"
         exit 1
     fi
+fi
+
+if [ "$LLAMA_PROFILE" = "router" ]; then
+    PRESET_FILE="${LLAMA_MODELS_PRESET:-$SCRIPT_DIR/models_preset.ini}"
+    MODELS_MAX="${LLAMA_MODELS_MAX:-1}"
+    SLEEP_IDLE="${LLAMA_SLEEP_IDLE_SECONDS:-300}"
+    if [ ! -f "$PRESET_FILE" ]; then
+        echo "[ERRO] Arquivo de presets nao encontrado em: $PRESET_FILE"
+        exit 1
+    fi
+    echo "============================================================"
+    echo " INICIANDO CEREBRO NEURAL DA AIGIS (Perfil: router / hot-swap)"
+    echo "============================================================"
+    echo "Binario:  $LLAMA_BIN"
+    echo "Presets:  $PRESET_FILE"
+    echo "Porta:    8080 | models-max=$MODELS_MAX | sleep-idle=${SLEEP_IDLE}s | autoload=on"
+    echo "============================================================"
+    echo
+    exec nice -n "$LLAMA_NICE" "$LLAMA_BIN" \
+        --port 8080 \
+        --models-preset "$PRESET_FILE" \
+        --models-max "$MODELS_MAX" \
+        --models-autoload \
+        --sleep-idle-seconds "$SLEEP_IDLE"
 fi
 
 if [ ! -f "$MODEL_PATH" ]; then

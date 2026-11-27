@@ -85,7 +85,7 @@ Most modern AI assistants live in the cloud as passive, isolated text chatbots. 
 
 ## 🛠️ Tech Stack & Key Technologies
 
-- **Brain / Cognition:** [llama.cpp](https://github.com/ggerganov/llama.cpp) (`llama-server`, Vulkan + Flash Attention) with Dual-Profile execution: `fast` (**Qwen2.5-7B-Q4_K_M**, 100% GPU, `42.74 tok/s`, `144.5 ms` Warm TTFT) and `moe` (**Gemma 4 26B-A4B QAT** at `27.98–29.79 tok/s` / `417.6 ms` Warm TTFT non-thinking, or **Qwen3-30B-A3B** at `23.30 tok/s` via `--n-cpu-moe`).
+- **Brain / Cognition:** [llama.cpp](https://github.com/ggerganov/llama.cpp) (`llama-server`, Vulkan + Flash Attention) with Native Router Mode (`models_preset.ini`, `--models-max 1`, `--sleep-idle-seconds 300`, automatic NVMe↔VRAM hot-swap in `1.9s–4.5s`): `qwen-coder` (**Qwen2.5-7B-Q4_K_M**, 100% GPU, `42.74 tok/s`, `144.5 ms` Warm TTFT), `aigis-deep` (**Gemma 4 26B-A4B QAT** non-thinking, `27.98 tok/s`, `417.6 ms` Warm TTFT, verified tool calling), `aigis-think` (Gemma 4 thinking ON), and `aigis-qwen3-moe` (**Qwen3-30B-A3B**, `23.30 tok/s`).
 - **Voice Pipeline:** Whisper (STT with VAD filtering), Piper Dii (PT-BR) & Kokoro ONNX (EN), In-VRAM RVC v2 40kHz Vocal Tract (PyTorch GPU / ROCm / Vulkan), Realtime Anglicism Normalizer.
 - **Database, State & Event Bus:** PostgreSQL 16 + pgvector (port 5433) and Redis 7 (port 6379) via Docker.
 - **Cognitive Engine & Training:** Autobiographical Memory (`user_profiles`, `episodic_memories`), Dynamic Living Persona (`data/persona_state.json`), Continuous SFT/DPO Dataset Curation (`data/training/`).
