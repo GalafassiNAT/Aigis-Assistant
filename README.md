@@ -36,9 +36,10 @@ A maioria dos assistentes de inteligência artificial atuais reside na nuvem e o
 
 ### Documentação Detalhada
 - 📐 [Arquitetura do Sistema](docs/ARCHITECTURE.md)
-- 📊 [Registro Empírico de Benchmarks (TTFT, tok/s, VRAM, Visão & Sistema)](docs/benchmarks/BENCHMARK_LOG.md)
+- 📊 [Registro Empírico de Benchmarks (TTFT, tok/s, VRAM, MoE Híbrido, Visão & Sistema)](docs/benchmarks/BENCHMARK_LOG.md)
 - 🎓 [Proposta de Pesquisa / TCC (UTFPR)](docs/TCC_RESEARCH_PROPOSAL.md)
-- 🚀 [Guia de Operação e Setup Local](docs/OPERATION_GUIDE.md)
+- 🚀 [Guia de Operação e Setup Local (Perfis `fast` 7B & `moe` Híbrido 26B–30B)](docs/OPERATION_GUIDE.md)
+- 📚 [Guia de Estudo, Papers & Ablação (Quantização, MoE, Self-Rewriting)](docs/LEARNING_RESOURCES.md)
 - 🧠 [Plano de Fine-Tuning LoRA](docs/LORA_FINETUNING_PLAN.md)
 - 🔌 [Análise de Acoplamento e Extensibilidade](docs/EXTENSIBILITY_AND_COUPLING.md)
 
@@ -73,9 +74,10 @@ Most modern AI assistants live in the cloud as passive, isolated text chatbots. 
 
 ### Detailed Documentation
 - 📐 [System Architecture](docs/ARCHITECTURE_EN.md)
-- 📊 [Empirical Benchmark Ledger (TTFT, tok/s, VRAM, Vision & System)](docs/benchmarks/BENCHMARK_LOG_EN.md)
+- 📊 [Empirical Benchmark Ledger (TTFT, tok/s, VRAM, Hybrid MoE, Vision & System)](docs/benchmarks/BENCHMARK_LOG_EN.md)
 - 🎓 [Capstone & Research Proposal (UTFPR)](docs/TCC_RESEARCH_PROPOSAL_EN.md)
-- 🚀 [Local Operation & Setup Guide](docs/OPERATION_GUIDE_EN.md)
+- 🚀 [Local Operation & Setup Guide (`fast` 7B & Hybrid `moe` 26B–30B Profiles)](docs/OPERATION_GUIDE_EN.md)
+- 📚 [Study Guide, Papers & Ablations (Quantization, MoE, Self-Rewriting)](docs/LEARNING_RESOURCES_EN.md)
 - 🧠 [LoRA Fine-Tuning Plan](docs/LORA_FINETUNING_PLAN_EN.md)
 - 🔌 [Coupling & Extensibility Analysis](docs/EXTENSIBILITY_AND_COUPLING_EN.md)
 
@@ -83,7 +85,7 @@ Most modern AI assistants live in the cloud as passive, isolated text chatbots. 
 
 ## 🛠️ Tech Stack & Key Technologies
 
-- **Brain / Cognition:** [llama.cpp](https://github.com/ggerganov/llama.cpp) (`llama-server`) with Qwen 2.5 7B Instruct (GGUF Q4_K_M, 8192-token context).
+- **Brain / Cognition:** [llama.cpp](https://github.com/ggerganov/llama.cpp) (`llama-server`, Vulkan + Flash Attention) with Dual-Profile execution: `fast` (**Qwen2.5-7B-Q4_K_M**, 100% GPU, `42.74 tok/s`, `144.5 ms` Warm TTFT) and `moe` (**Gemma 4 26B-A4B QAT** at `27.98–29.79 tok/s` / `417.6 ms` Warm TTFT non-thinking, or **Qwen3-30B-A3B** at `23.30 tok/s` via `--n-cpu-moe`).
 - **Voice Pipeline:** Whisper (STT with VAD filtering), Piper Dii (PT-BR) & Kokoro ONNX (EN), In-VRAM RVC v2 40kHz Vocal Tract (PyTorch GPU / ROCm / Vulkan), Realtime Anglicism Normalizer.
 - **Database, State & Event Bus:** PostgreSQL 16 + pgvector (port 5433) and Redis 7 (port 6379) via Docker.
 - **Cognitive Engine & Training:** Autobiographical Memory (`user_profiles`, `episodic_memories`), Dynamic Living Persona (`data/persona_state.json`), Continuous SFT/DPO Dataset Curation (`data/training/`).

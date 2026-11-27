@@ -39,15 +39,22 @@ Para habilitar o Google Calendar, Gmail inteligente e Google Drive:
 3. O arquivo `token.json` será gerado automaticamente com os escopos autorizados.
 
 ### Passo 3: Iniciar o Servidor LLM Local
-Em um terminal dedicado, inicie o `llama-server` apontando para o modelo Qwen2.5 (padrão empírico: KV Cache `f16` + Flash Attention `-fa on` + `--cache-reuse 256` para máxima vazão; opcionalmente use `LLAMA_KV_CACHE_TYPE=q8_0` para economizar ~230 MiB de VRAM):
+Em um terminal dedicado, inicie o `llama-server` apontando para o modelo Qwen2.5 (padrão `LLAMA_PROFILE=fast`: KV Cache `f16` + Flash Attention `-fa on` + `--cache-reuse 256` para máxima vazão; opcionalmente use `LLAMA_KV_CACHE_TYPE=q8_0` para economizar ~230 MiB de VRAM):
 ```bash
 ./start_brain.sh
+# Perfil MoE Híbrido (Attention/KV na GPU + Experts na CPU/RAM):
+# Ex. Gemma 4 26B-A4B QAT sem thinking (~28 tok/s, Warm TTFT ~418ms, 10L GPU / 20L CPU):
+# LLAMA_PROFILE=moe LLAMA_CPU_MOE=20 LLAMA_REASONING=off LLAMA_REASONING_BUDGET=0 ./start_brain.sh
+# Ex. Qwen3-30B-A3B-Instruct-2507 (~23.3 tok/s, 12L GPU / 36L CPU):
+# LLAMA_PROFILE=moe LLAMA_MODEL_PATH=models/Qwen3-30B-A3B-Instruct-2507-UD-Q4_K_XL.gguf LLAMA_CPU_MOE=36 ./start_brain.sh
 # Ou no Windows:
 # .\start_brain.ps1
 ```
 Para aferir TTFT e vazão real (`tok/s`) do servidor ativo (gravando no registro acadêmico em `docs/benchmarks/`):
 ```bash
 /home/nora/micromamba/envs/aigis/bin/python tests/benchmark_llm_speed.py
+# Ou ablação Fase 2 (MoE Híbrido CPU+GPU, com opção --reasoning off --reasoning-budget 0):
+# /home/nora/micromamba/envs/aigis/bin/python tests/benchmark_moe_ablation.py --model models/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf --sweep 20 --warm-runs 3 --include-short --reasoning off --reasoning-budget 0
 ```
 
 ### Passo 4: Iniciar as Interfaces da Aigis

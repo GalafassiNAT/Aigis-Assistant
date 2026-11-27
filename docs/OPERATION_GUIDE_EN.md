@@ -39,15 +39,22 @@ To enable Google Calendar, intelligent Gmail triage, and Google Drive:
 3. The `token.json` file will be generated automatically with authorized scopes.
 
 ### Step 3: Start Local LLM Server
-In a dedicated terminal, launch `llama-server` pointing to the Qwen2.5 model (empirical default: `f16` KV Cache + Flash Attention `-fa on` + `--cache-reuse 256` for peak decode throughput; optionally pass `LLAMA_KV_CACHE_TYPE=q8_0` to save ~230 MiB VRAM):
+In a dedicated terminal, launch `llama-server` pointing to the Qwen2.5 model (default `LLAMA_PROFILE=fast`: `f16` KV Cache + Flash Attention `-fa on` + `--cache-reuse 256` for peak decode throughput; optionally pass `LLAMA_KV_CACHE_TYPE=q8_0` to save ~230 MiB VRAM):
 ```bash
 ./start_brain.sh
+# Hybrid MoE Profile (GPU Attention/KV + CPU/RAM Experts):
+# e.g., Gemma 4 26B-A4B QAT non-thinking (~28 tok/s, Warm TTFT ~418ms, 10L GPU / 20L CPU):
+# LLAMA_PROFILE=moe LLAMA_CPU_MOE=20 LLAMA_REASONING=off LLAMA_REASONING_BUDGET=0 ./start_brain.sh
+# e.g., Qwen3-30B-A3B-Instruct-2507 (~23.3 tok/s, 12L GPU / 36L CPU):
+# LLAMA_PROFILE=moe LLAMA_MODEL_PATH=models/Qwen3-30B-A3B-Instruct-2507-UD-Q4_K_XL.gguf LLAMA_CPU_MOE=36 ./start_brain.sh
 # Or on Windows:
 # .\start_brain.ps1
 ```
 To measure live TTFT and token generation speed (`tok/s`) and record to `docs/benchmarks/`:
 ```bash
 /home/nora/micromamba/envs/aigis/bin/python tests/benchmark_llm_speed.py
+# Or Phase 2 Hybrid CPU-MoE ablation sweep (with optional --reasoning off --reasoning-budget 0):
+# /home/nora/micromamba/envs/aigis/bin/python tests/benchmark_moe_ablation.py --model models/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf --sweep 20 --warm-runs 3 --include-short --reasoning off --reasoning-budget 0
 ```
 
 ### Step 4: Launch Aigis Interfaces

@@ -33,6 +33,17 @@ This document compiles the foundational **research papers**, **reference books**
    - *Core Takeaway:* Autonomous self-supervised learning for API call triggers.
    - *Link:* [arXiv:2302.04761](https://arxiv.org/abs/2302.04761)
 
+### 1.4. Quantization, Mixture-of-Experts (MoE) & Self-Rewriting
+8. **Mixtral of Experts** (Jiang et al., 2024)
+   - *Core Takeaway:* Concise landmark paper demonstrating how sparse MoE models (8x7B) activate only a small subset of experts per token via a learned router, matching much larger dense models at a fraction of inference compute.
+   - *Link:* [arXiv:2401.04088](https://arxiv.org/abs/2401.04088)
+9. **Efficient Quantization of Mixture-of-Experts with Theoretical Generalization Guarantees** (Chowdhury et al., RPI & IBM Research — ICLR 2026)
+   - *Core Takeaway:* Proves theoretically and empirically why uniform low-bit quantization degrades MoEs and introduces expert-wise mixed-precision bit allocation guided by router $L_2$-norm changes and intra-neuron variance — grounding dynamic quants like `UD-Q4_K_XL` and `UD-Q3_K_XL`.
+   - *Link:* [arXiv:2604.06515](https://arxiv.org/abs/2604.06515)
+10. **Language Models Can Rewrite Their Own Weights** (Fan et al., UIUC / CMU / Princeton / Stanford / Yale — Nov 2026)
+    - *Core Takeaway:* Introduces gradient-free *self-rewriting*, where an open 27B model diagnoses failures and edits its own weights via forward passes alone, demonstrating scale emergence — a key reference for contrasting *External Memory* vs *Offline LoRA/DPO* vs *Self-Rewriting* in the capstone thesis.
+    - *Link:* [arXiv:2611.21885](https://arxiv.org/abs/2611.21885)
+
 ---
 
 ## 2. Recommended Books
@@ -60,3 +71,10 @@ This document compiles the foundational **research papers**, **reference books**
 3. **Jay Alammar — The Illustrated Transformer:**
    - The clearest visual and geometric breakdown of attention matrix interactions.
    - [jalammar.github.io/illustrated-transformer](https://jalammar.github.io/illustrated-transformer/)
+4. **Maarten Grootendorst — Visual Guides to Quantization & MoE:**
+   - *A Visual Guide to Quantization:* intuitive walkthrough of FP16, INT8, Q4, GGUF, and mixed-precision ([newsletter.maartengrootendorst.com/p/a-visual-guide-to-quantization](https://newsletter.maartengrootendorst.com/p/a-visual-guide-to-quantization)).
+   - *A Visual Guide to Mixture of Experts (MoE):* routers, sparse experts, and load balancing explained visually ([newsletter.maartengrootendorst.com/p/a-visual-guide-to-mixture-of-experts](https://newsletter.maartengrootendorst.com/p/a-visual-guide-to-mixture-of-experts)).
+5. **Hugging Face Blog — Mixture of Experts Explained:**
+   - Practical bridge from MoE theory to memory-constrained local inference ([huggingface.co/blog/moe](https://huggingface.co/blog/moe)).
+6. **Ablation Studies in Practice:**
+   - Applied directly in Aigis's empirical ledger at [docs/benchmarks/BENCHMARK_LOG_EN.md](benchmarks/BENCHMARK_LOG_EN.md) (isolating `f16` vs `q8_0` KV cache, Flash Attention `on` vs `off`, cold vs cached prefix TTFT, and `0-VRAM` CPU OCR isolation).

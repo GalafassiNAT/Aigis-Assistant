@@ -33,6 +33,17 @@ Este documento reúne os principais **artigos científicos seminais (*papers*)**
    - *O que explica:* Como modelos aprendem autonomamente a decidir *quando* e *quais* APIs chamar para resolver tarefas.
    - *Link:* [arXiv:2302.04761](https://arxiv.org/abs/2302.04761)
 
+### 1.4. Quantização, Mixture-of-Experts (MoE) & Auto-Adaptação (*Self-Rewriting*)
+8. **Mixtral of Experts** (Jiang et al., 2024)
+   - *O que explica:* Artigo clássico e direto sobre como modelos *Sparse Mixture-of-Experts* (8x7B) ativam apenas um subconjunto de *experts* por token via *router*, atingindo qualidade de modelos densos muito maiores com fração do custo de inferência.
+   - *Link:* [arXiv:2401.04088](https://arxiv.org/abs/2401.04088)
+9. **Efficient Quantization of Mixture-of-Experts with Theoretical Generalization Guarantees** (Chowdhury et al., RPI & IBM Research — ICLR 2026)
+   - *O que explica:* Demonstra teórica e empiricamente por que quantização uniforme degrada MoEs em baixos bits e propõe alocação mista por *expert* baseada na variação da norma $L_2$ do *router* (experts menos alterados capturam padrões raros e críticos, exigindo maior precisão) e variância intra-neurônio — embasando quantizações dinâmicas como `UD-Q4_K_XL` e `UD-Q3_K_XL`.
+   - *Link:* [arXiv:2604.06515](https://arxiv.org/abs/2604.06515)
+10. **Language Models Can Rewrite Their Own Weights** (Fan et al., UIUC / CMU / Princeton / Stanford / Yale — Nov 2026)
+    - *O que explica:* Introduz *self-rewriting*, onde um modelo aberto de 27B diagnostica os próprios erros e edita seus pesos apenas com *forward passes* (sem gradientes e sem retreino), evidenciando que a capacidade emerge com escala — referência essencial para contrastar *Memória Externa* vs *LoRA/DPO Offline* vs *Self-Rewriting* no TCC.
+    - *Link:* [arXiv:2611.21885](https://arxiv.org/abs/2611.21885)
+
 ---
 
 ## 2. Livros Recomendados
@@ -60,3 +71,10 @@ Este documento reúne os principais **artigos científicos seminais (*papers*)**
 3. **Jay Alammar — The Illustrated Transformer:**
    - O melhor guia visual intuitivo sobre como vetores e pesos viajam dentro das matrizes de atenção.
    - [jalammar.github.io/illustrated-transformer](https://jalammar.github.io/illustrated-transformer/)
+4. **Maarten Grootendorst — Guias Visuais de Quantização & MoE:**
+   - *A Visual Guide to Quantization:* explicação visual passo a passo de FP16, INT8, Q4, GGUF e *mixed-precision* ([newsletter.maartengrootendorst.com/p/a-visual-guide-to-quantization](https://newsletter.maartengrootendorst.com/p/a-visual-guide-to-quantization)).
+   - *A Visual Guide to Mixture of Experts (MoE):* como *routers*, *experts* esparsos e balanceamento de carga funcionam ([newsletter.maartengrootendorst.com/p/a-visual-guide-to-mixture-of-experts](https://newsletter.maartengrootendorst.com/p/a-visual-guide-to-mixture-of-experts)).
+5. **Hugging Face Blog — Mixture of Experts Explained:**
+   - Guia prático conectando teoria de MoEs à inferência em hardware limitado ([huggingface.co/blog/moe](https://huggingface.co/blog/moe)).
+6. **Estudos de Ablação (*Ablation Studies*) na Prática:**
+   - Metodologia aplicada diretamente no registro experimental da Aigis em [docs/benchmarks/BENCHMARK_LOG.md](benchmarks/BENCHMARK_LOG.md) (isolando KV `f16` vs `q8_0`, Flash Attention `on` vs `off`, prefixo frio vs cacheado e impacto `0-VRAM` do OCR em CPU).
