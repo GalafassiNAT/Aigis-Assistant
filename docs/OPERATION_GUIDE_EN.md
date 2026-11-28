@@ -103,9 +103,18 @@ DATABASE_URL=postgresql://ai_user:ai_password@localhost:5433/ai_assistant
 # Redis Event Bus
 REDIS_URL=redis://localhost:6379/0
 
-# Local LLM (llama-server)
+# Local LLM (llama-server & Router Mode Presets)
 LLAMA_SERVER_URL=http://localhost:8080/v1
 LLAMA_MODEL_ALIAS=qwen-coder
+LLAMA_ROUTER_PRESETS_ENABLED=true
+LLAMA_DEEP_PRESET=aigis-deep
+LLAMA_THINK_PRESET=aigis-think
+
+# Idle Curiosity & Cognitive Dreaming (0% GPU guard)
+IDLE_DREAMER_ENABLED=true
+IDLE_MIN_INACTIVITY_MINUTES=15
+IDLE_BOREDOM_COOLDOWN_SECONDS=10800
+IDLE_DREAM_COOLDOWN_SECONDS=43200
 
 # Dedicated CPU Local VLM (Optional)
 LOCAL_VLM_URL=

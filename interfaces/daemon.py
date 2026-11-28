@@ -30,6 +30,7 @@ from core.bus import (
 from core.proactive_hub import ProactiveLifeHub
 from core.temporal_state import TemporalStateLedger
 from core.workspace_hub import WorkspaceHub
+from memory.idle_dreamer import IdleDreamer
 from memory.storage import MemoryStorage
 from memory.worker import process_timeline_batch
 from perception.activity_watcher import ActivityWatcher
@@ -52,6 +53,7 @@ class AigisCoreDaemon:
         self.atlas = SystemAtlas.get_instance()
         self.workspace_hub = WorkspaceHub()
         self.proactive_hub = ProactiveLifeHub(storage=self.storage)
+        self.idle_dreamer = IdleDreamer(bus=self.bus)
         self._stop_event = asyncio.Event()
         self._tasks: list[asyncio.Task[None]] = []
 
@@ -107,6 +109,17 @@ class AigisCoreDaemon:
             except Exception as e:
                 logger.debug(f"[AigisDaemon] Erro no ciclo cognitivo: {e}")
 
+    async def _idle_dream_loop(self) -> None:
+        while not self._stop_event.is_set():
+            await asyncio.sleep(900)
+            if self._stop_event.is_set():
+                break
+            try:
+                await self.idle_dreamer.run_boredom_curiosity_cycle()
+                await self.idle_dreamer.run_dream_self_eval_cycle()
+            except Exception as e:
+                logger.debug(f"[AigisDaemon] Erro no ciclo de tédio/sonho: {e}")
+
     async def _handle_mobile_event(self, payload: dict) -> None:
         source = str(payload.get("source") or "mobile")
         category = str(payload.get("category") or "geral")
@@ -132,6 +145,10 @@ class AigisCoreDaemon:
             await self.workspace_hub.update_workspace_state()
         elif job_type == "cognitive_reflection":
             await process_timeline_batch()
+        elif job_type == "idle_curiosity":
+            await self.idle_dreamer.run_boredom_curiosity_cycle(force=bool(payload.get("force", False)))
+        elif job_type == "idle_dream":
+            await self.idle_dreamer.run_dream_self_eval_cycle(force=bool(payload.get("force", False)))
         elif job_type == "vision_analyze" and payload.get("path"):
             await VisionService.get_instance().analyze_image(
                 payload["path"],
@@ -177,6 +194,7 @@ class AigisCoreDaemon:
             asyncio.create_task(self._atlas_workspace_loop(), name="atlas_workspace"),
             asyncio.create_task(self._proactive_loop(), name="proactive_hub"),
             asyncio.create_task(self._cognitive_loop(), name="cognitive_worker"),
+            asyncio.create_task(self._idle_dream_loop(), name="idle_dreamer"),
             stream_mobile_task,
             stream_jobs_task,
         ]

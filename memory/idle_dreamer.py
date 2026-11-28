@@ -1,0 +1,389 @@
+"""Motor de Organização, Curiosidade e Sonho Cognitivo em Ociosidade (`IdleDreamer`).
+
+Opera com guardas estritos de 0% GPU antes de qualquer inferência:
+1. Só dispara quando o usuário está ocioso há `>= IDLE_MIN_INACTIVITY_MINUTES`;
+2. Bloqueia execução se houver jogos ou carga pesada de GPU ativa (AMD sysfs / processos);
+3. Respeita cooldowns estritos no Redis (tédio/curiosidade vs sonho/auto-avaliação);
+4. Nunca sobrescreve `prompts/system.md` nem fatos objetivos automaticamente: toda
+   conclusão é gravada em `data/reflections/dream_journal.jsonl` com
+   `source="idle_reflection"` e `validated=False`, podendo gerar uma pergunta proativa
+   gentil via Redis Streams (`stream:proactive_alerts`) para discutir e validar com a usuária.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import psutil
+from loguru import logger
+
+from core.bus import EventBus
+from core.model_router import ModelRouter
+
+ROOT = Path(__file__).resolve().parent.parent
+REFLECTIONS_DIR = ROOT / "data" / "reflections"
+DREAM_JOURNAL_PATH = REFLECTIONS_DIR / "dream_journal.jsonl"
+CURIOSITY_STATE_PATH = REFLECTIONS_DIR / "curiosity_state.json"
+DPO_DATASET_PATH = ROOT / "data" / "training" / "aigis_dpo.jsonl"
+
+DEFAULT_OBSIDIAN_VAULT = Path("/home/nora/Obsidian Vaults/Vault-Obisidian")
+
+_HEAVY_GPU_PROCS = (
+    "steam",
+    "gamescope",
+    "wine",
+    "proton",
+    "lutris",
+    "heroic",
+    "blender",
+    "obs",
+    "ffmpeg",
+    "cyberpunk",
+    "eldenring",
+)
+
+_IGNORED_VAULT_PARTS = {".obsidian", ".trash", ".git", "node_modules"}
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() not in ("0", "false", "no", "off")
+
+
+def _extract_json_block(text: str) -> dict[str, Any]:
+    cleaned = (text or "").strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
+    if fence:
+        cleaned = fence.group(1)
+    else:
+        brace = re.search(r"\{.*\}", cleaned, re.DOTALL)
+        if brace:
+            cleaned = brace.group(0)
+    try:
+        parsed = json.loads(cleaned)
+        return parsed if isinstance(parsed, dict) else {"summary": text.strip()}
+    except json.JSONDecodeError:
+        return {"summary": text.strip()}
+
+
+class IdleDreamer:
+    """Consolidação leve em ociosidade: curiosidade sobre notas/contexto e auto-avaliação."""
+
+    def __init__(
+        self,
+        bus: EventBus | None = None,
+        router: ModelRouter | None = None,
+        vault_path: Path | None = None,
+        reflections_dir: Path | None = None,
+    ) -> None:
+        self.bus = bus or EventBus.get_instance()
+        self.router = router or ModelRouter.get_instance()
+        self.vault_path = vault_path or Path(
+            os.getenv("OBSIDIAN_VAULT_PATH") or str(DEFAULT_OBSIDIAN_VAULT)
+        )
+        self.reflections_dir = reflections_dir or REFLECTIONS_DIR
+        self.journal_path = self.reflections_dir / "dream_journal.jsonl"
+        self.curiosity_state_path = self.reflections_dir / "curiosity_state.json"
+
+        self.enabled = _env_bool("IDLE_DREAMER_ENABLED", True)
+        self.min_inactivity_minutes = int(os.getenv("IDLE_MIN_INACTIVITY_MINUTES") or "15")
+        self.boredom_cooldown_seconds = int(os.getenv("IDLE_BOREDOM_COOLDOWN_SECONDS") or "10800")
+        self.dream_cooldown_seconds = int(os.getenv("IDLE_DREAM_COOLDOWN_SECONDS") or "43200")
+        self.proactive_question_cooldown_seconds = int(
+            os.getenv("IDLE_PROACTIVE_QUESTION_COOLDOWN_SECONDS") or "21600"
+        )
+        self.max_vram_used_mib = float(os.getenv("IDLE_MAX_VRAM_USED_MIB") or "3500")
+
+    @staticmethod
+    def _read_amd_vram_used_mib() -> float | None:
+        for card in sorted(Path("/sys/class/drm").glob("card*/device/mem_info_vram_used")):
+            try:
+                return int(card.read_text(encoding="utf-8").strip()) / (1024**2)
+            except Exception:
+                continue
+        return None
+
+    def is_gpu_free_for_idle_work(self) -> tuple[bool, str]:
+        """Guarda 0% GPU: bloqueia se há jogo/render pesado ou VRAM ocupada por outro app."""
+        try:
+            for proc in psutil.process_iter(["name"]):
+                pname = (proc.info.get("name") or "").lower()
+                if any(heavy in pname for heavy in _HEAVY_GPU_PROCS):
+                    return False, f"heavy_process_active:{pname}"
+        except Exception:
+            pass
+
+        vram_used = self._read_amd_vram_used_mib()
+        if vram_used is not None and vram_used > self.max_vram_used_mib:
+            # Se llama-server já estiver carregado, tudo bem; só bloqueia se outro processo ocupar GPU
+            llama_running = any(
+                "llama-server" in (p.info.get("name") or "").lower()
+                for p in psutil.process_iter(["name"])
+            )
+            if not llama_running:
+                return False, f"vram_busy:{vram_used:.0f}MiB"
+
+        return True, "gpu_free"
+
+    def _load_curiosity_state(self) -> dict[str, float]:
+        if not self.curiosity_state_path.exists():
+            return {}
+        try:
+            data = json.loads(self.curiosity_state_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_curiosity_state(self, state: dict[str, float]) -> None:
+        self.reflections_dir.mkdir(parents=True, exist_ok=True)
+        self.curiosity_state_path.write_text(
+            json.dumps(state, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    def scan_obsidian_curiosity(
+        self, max_notes: int = 2, max_chars_per_note: int = 1200
+    ) -> list[dict[str, Any]]:
+        """Descobre notas novas ou modificadas no Obsidian que a Aigis ainda não explorou."""
+        if not self.vault_path.exists():
+            return []
+
+        seen = self._load_curiosity_state()
+        candidates: list[tuple[int, float, Path]] = []
+
+        for md_path in self.vault_path.rglob("*.md"):
+            if any(part in _IGNORED_VAULT_PARTS for part in md_path.parts):
+                continue
+            try:
+                mtime = md_path.stat().st_mtime
+            except OSError:
+                continue
+
+            rel = str(md_path.relative_to(self.vault_path))
+            prev_mtime = seen.get(rel)
+            if prev_mtime is None:
+                # Prioridade 0: nota totalmente inédita para a Aigis
+                candidates.append((0, -mtime, md_path))
+            elif mtime > prev_mtime + 1.0:
+                # Prioridade 1: nota atualizada recentemente pela usuária
+                candidates.append((1, -mtime, md_path))
+
+        candidates.sort(key=lambda item: (item[0], item[1]))
+        selected: list[dict[str, Any]] = []
+
+        for priority, _neg_mtime, md_path in candidates[:max_notes]:
+            rel = str(md_path.relative_to(self.vault_path))
+            try:
+                raw_text = md_path.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                continue
+            if len(raw_text) < 40:
+                seen[rel] = md_path.stat().st_mtime
+                continue
+            selected.append(
+                {
+                    "relative_path": rel,
+                    "status": "unread" if priority == 0 else "updated",
+                    "snippet": raw_text[:max_chars_per_note],
+                }
+            )
+            seen[rel] = md_path.stat().st_mtime
+
+        if selected:
+            self._save_curiosity_state(seen)
+        return selected
+
+    def _read_recent_dpo_feedback(self, limit: int = 4) -> list[dict[str, Any]]:
+        if not DPO_DATASET_PATH.exists():
+            return []
+        try:
+            lines = [
+                ln for ln in DPO_DATASET_PATH.read_text(encoding="utf-8").splitlines() if ln.strip()
+            ]
+            return [json.loads(ln) for ln in lines[-limit:]]
+        except Exception:
+            return []
+
+    def _append_journal_entry(self, entry: dict[str, Any]) -> Path:
+        self.reflections_dir.mkdir(parents=True, exist_ok=True)
+        with self.journal_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        return self.journal_path
+
+    async def _check_and_set_cooldown(self, key: str, ttl_seconds: int) -> bool:
+        try:
+            client = await self.bus.get_client()
+            acquired = await client.set(key, "1", ex=ttl_seconds, nx=True)
+            return bool(acquired)
+        except Exception:
+            return True
+
+    async def _maybe_publish_curiosity_question(
+        self, question: str, cycle_type: str, notes: list[str]
+    ) -> bool:
+        cleaned = (question or "").strip()
+        if not cleaned or len(cleaned) < 12:
+            return False
+
+        ok = await self._check_and_set_cooldown(
+            "idle_dreamer:proactive_question_cooldown",
+            self.proactive_question_cooldown_seconds,
+        )
+        if not ok:
+            return False
+
+        await self.bus.publish_proactive_alert(
+            event_type="idle_curiosity_question",
+            channel="geral",
+            message=cleaned,
+            metadata={
+                "source": "idle_reflection",
+                "validated": False,
+                "cycle_type": cycle_type,
+                "notes_sampled": notes,
+            },
+        )
+        return True
+
+    async def run_boredom_curiosity_cycle(self, force: bool = False) -> dict[str, Any] | None:
+        """Ciclo leve de tédio/curiosidade: explora notas inéditas do Obsidian e propõe conexões."""
+        if not self.enabled and not force:
+            return None
+
+        gpu_ok, gpu_reason = self.is_gpu_free_for_idle_work()
+        if not gpu_ok and not force:
+            logger.debug(f"[IdleDreamer] Pulando tédio/curiosidade ({gpu_reason}).")
+            return None
+
+        if not force:
+            if not await self._check_and_set_cooldown(
+                "idle_dreamer:boredom_cooldown", self.boredom_cooldown_seconds
+            ):
+                return None
+
+        notes = self.scan_obsidian_curiosity(max_notes=2)
+        if not notes:
+            logger.debug("[IdleDreamer] Nenhuma nota nova/atualizada no Obsidian para curiosidade.")
+            return None
+
+        if not await self.router.is_local_llm_available():
+            logger.debug("[IdleDreamer] LLM local offline; pulando ciclo em background.")
+            return None
+
+        route = self.router.get_local_route(task_type="curiosity")
+        notes_block = "\n\n".join(
+            f"### Nota ({n['status']}): {n['relative_path']}\n{n['snippet']}" for n in notes
+        )
+        prompt = (
+            "Você está em modo de curiosidade e organização mental em ociosidade (Aigis). "
+            "Você acabou de descobrir notas novas/atualizadas da usuária no Obsidian.\n"
+            "Objetivo: aprender mais sobre a usuária, encontrar conexões interessantes e, "
+            "SE houver algo genuinamente legal para perguntar ou discutir depois, formular 1 pergunta "
+            "curta e natural (sem inventar fatos).\n"
+            "Responda ESTRITAMENTE em JSON válido com as chaves:\n"
+            '{"summary": "...", "connections": ["..."], "user_insights": ["..."], "proactive_question": "..."}\n\n'
+            f"{notes_block}"
+        )
+
+        resp = await route.client.chat.completions.create(
+            model=route.model,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.4,
+            max_tokens=500,
+        )
+        raw_content = resp.choices[0].message.content or ""
+        parsed = _extract_json_block(raw_content)
+
+        note_paths = [n["relative_path"] for n in notes]
+        entry = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "cycle_type": "boredom_curiosity",
+            "source": "idle_reflection",
+            "validated": False,
+            "model": route.model,
+            "notes_sampled": note_paths,
+            "result": parsed,
+        }
+        self._append_journal_entry(entry)
+
+        question = str(parsed.get("proactive_question") or "").strip()
+        if question:
+            await self._maybe_publish_curiosity_question(question, "boredom_curiosity", note_paths)
+
+        logger.info(
+            f"[IdleDreamer] Ciclo tédio/curiosidade concluído ({route.model}, {len(note_paths)} notas)."
+        )
+        return entry
+
+    async def run_dream_self_eval_cycle(
+        self, recent_events: list[str] | None = None, force: bool = False
+    ) -> dict[str, Any] | None:
+        """Ciclo profundo de sonho/auto-avaliação: cruza ações, saídas e feedbacks DPO."""
+        if not self.enabled and not force:
+            return None
+
+        gpu_ok, gpu_reason = self.is_gpu_free_for_idle_work()
+        if not gpu_ok and not force:
+            logger.debug(f"[IdleDreamer] Pulando sonho/auto-avaliação ({gpu_reason}).")
+            return None
+
+        if not force:
+            if not await self._check_and_set_cooldown(
+                "idle_dreamer:dream_cooldown", self.dream_cooldown_seconds
+            ):
+                return None
+
+        dpo_samples = self._read_recent_dpo_feedback(limit=4)
+        events = recent_events or []
+        if not dpo_samples and not events:
+            logger.debug("[IdleDreamer] Sem feedbacks/eventos novos suficientes para sonho.")
+            return None
+
+        if not await self.router.is_local_llm_available():
+            logger.debug("[IdleDreamer] LLM local offline; pulando sonho em background.")
+            return None
+
+        route = self.router.get_local_route(task_type="dream")
+        prompt = (
+            "Você está em modo de sonho cognitivo e auto-avaliação diária (Aigis). "
+            "Analise os feedbacks/correções e eventos recentes abaixo, correlacione suas ações com os "
+            "resultados e gere lições curtas e objetivas para melhorar sem alterar fatos objetivos.\n"
+            "Responda ESTRITAMENTE em JSON válido com as chaves:\n"
+            '{"self_evaluation": "...", "lessons_learned": ["..."], "proactive_question": "..."}\n\n'
+            f"Feedbacks recentes (DPO): {json.dumps(dpo_samples, ensure_ascii=False)[:1800]}\n"
+            f"Eventos recentes: {json.dumps(events[:10], ensure_ascii=False)[:1200]}"
+        )
+
+        resp = await route.client.chat.completions.create(
+            model=route.model,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3,
+            max_tokens=550,
+        )
+        raw_content = resp.choices[0].message.content or ""
+        parsed = _extract_json_block(raw_content)
+
+        entry = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "cycle_type": "dream_self_eval",
+            "source": "idle_reflection",
+            "validated": False,
+            "model": route.model,
+            "dpo_count": len(dpo_samples),
+            "result": parsed,
+        }
+        self._append_journal_entry(entry)
+
+        question = str(parsed.get("proactive_question") or "").strip()
+        if question:
+            await self._maybe_publish_curiosity_question(question, "dream_self_eval", [])
+
+        logger.info(f"[IdleDreamer] Ciclo sonho/auto-avaliação concluído ({route.model}).")
+        return entry

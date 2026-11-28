@@ -32,7 +32,7 @@ A maioria dos assistentes de inteligência artificial atuais reside na nuvem e o
   - **Estado Dinâmico da Persona (`core/persona.py`):** Monitora humor, nível de afinidade e termos compartilhados (`data/persona_state.json`), evoluindo organicamente a cada interação.
   - **Modo Co-piloto de Ideias:** Injeção de contexto cognitivo dinâmico preservando o KV cache do `llama-server`, tornando a Aigis uma parceira ativa para discussões técnicas, projetos e decisões de vida.
   - **Iniciativa Autônoma Proativa:** Ações espontâneas sem comando prévio, como vigilância de sono e bem-estar em madrugadas de trabalho intenso e checagem de hábitos diários (Mandarim, LeetCode) com cooldown anti-spam no Redis.
-  - **Curadoria Contínua de Datasets:** Mineração autônoma de conversas pelo worker cognitivo (`memory/worker.py`), salvando diálogos de alta qualidade para SFT (`data/training/aigis_sft.jsonl`) e pares de preferência de correções do usuário para DPO (`data/training/aigis_dpo.jsonl`).
+  - **Curadoria Contínua de Datasets & Sonho Cognitivo (`memory/worker.py`, `memory/idle_dreamer.py`):** Mineração autônoma de conversas para SFT/DPO (`data/training/`) somada ao motor de **Tédio, Curiosidade e Auto-Avaliação em Ociosidade** (com guarda 0% GPU), que explora notas inéditas do Obsidian, correlaciona feedbacks com ações e formula perguntas proativas gentis para validação com o usuário (`data/reflections/dream_journal.jsonl`).
 
 ### Documentação Detalhada
 - 📐 [Arquitetura do Sistema](docs/ARCHITECTURE.md)
@@ -70,7 +70,7 @@ Most modern AI assistants live in the cloud as passive, isolated text chatbots. 
   - **Dynamic Living Persona (`core/persona.py`):** Tracks mood, affinity score, shared idioms, and behavioral adaptations (`data/persona_state.json`), evolving organically with interaction history.
   - **Co-Pilot Brainstorming Mode:** Dynamic cognitive context injection at prompt tail preserving `llama-server` prefix KV cache, allowing deep technical, architectural, and life partnership dialogues.
   - **Autonomous Initiative Engine:** Spontaneous outreach without user triggers (late-night sleep/health guard, post-habit check-ins for Mandarin and LeetCode) protected by Redis cooldown locks.
-  - **Continuous Dataset Curation:** Autonomous mining by the background reflection worker (`memory/worker.py`), recording high-quality dialogues for SFT (`data/training/aigis_sft.jsonl`) and user correction pairs for DPO (`data/training/aigis_dpo.jsonl`).
+  - **Continuous Dataset Curation & Idle Cognitive Dreaming (`memory/worker.py`, `memory/idle_dreamer.py`):** Autonomous SFT/DPO mining (`data/training/`) paired with a **0%-GPU-guarded Curiosity & Idle Self-Evaluation Engine** that explores unseen Obsidian notes, correlates feedback with actions, and emits gentle proactive curiosity questions via Redis Streams (`data/reflections/dream_journal.jsonl`).
 
 ### Detailed Documentation
 - 📐 [System Architecture](docs/ARCHITECTURE_EN.md)

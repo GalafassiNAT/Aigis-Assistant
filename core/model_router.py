@@ -31,6 +31,16 @@ _EXPLICIT_CLOUD_RE = re.compile(
     re.IGNORECASE,
 )
 
+_EXPLICIT_DEEP_RE = re.compile(
+    r"(?:^|\s)(!deep|!profundo)\b|\b(modo profundo|racioc[ií]nio profundo|usa(?:r)? gemma|usa(?:r)? moe)\b",
+    re.IGNORECASE,
+)
+
+_EXPLICIT_THINK_RE = re.compile(
+    r"(?:^|\s)(!think|!pensar)\b|\b(modo pensamento|pensar profundamente|deep think)\b",
+    re.IGNORECASE,
+)
+
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), "[REDACTED]"),
     (re.compile(r"\bAIza[A-Za-z0-9_-]{20,}"), "[REDACTED]"),
@@ -132,6 +142,10 @@ class ModelRouter:
         """Recarrega variáveis de ambiente e invalida caches de saúde/clientes."""
         self.local_url = (os.getenv("LLAMA_SERVER_URL") or DEFAULT_LOCAL_URL).strip()
         self.local_model = (os.getenv("LLAMA_MODEL_ALIAS") or DEFAULT_LOCAL_MODEL).strip()
+        self.local_fast_preset = (os.getenv("LLAMA_FAST_PRESET") or self.local_model).strip()
+        self.local_deep_preset = (os.getenv("LLAMA_DEEP_PRESET") or "aigis-deep").strip()
+        self.local_think_preset = (os.getenv("LLAMA_THINK_PRESET") or "aigis-think").strip()
+        self.router_presets_enabled = _parse_bool_env("LLAMA_ROUTER_PRESETS_ENABLED", True)
 
         self.local_vlm_url = (os.getenv("LOCAL_VLM_URL") or "").strip()
         self.local_vlm_model = (os.getenv("LOCAL_VLM_MODEL") or "local-vlm").strip()
@@ -247,14 +261,27 @@ class ModelRouter:
         """Detecta pedido explícito do usuário para rotear pela nuvem."""
         return bool(user_text and _EXPLICIT_CLOUD_RE.search(user_text))
 
-    def get_local_route(self) -> RouteDecision:
-        """Retorna a rota local primária."""
+    def resolve_local_preset(self, user_text: str = "", task_type: str = "fast") -> tuple[str, str]:
+        """Seleciona o preset local do `llama-server` Router Mode (`qwen-coder` / `aigis-deep` / `aigis-think`)."""
+        if not self.router_presets_enabled:
+            return self.local_model, "primary_local"
+
+        norm_task = (task_type or "fast").strip().lower()
+        if norm_task in ("think", "dream", "self_eval") or (user_text and _EXPLICIT_THINK_RE.search(user_text)):
+            return self.local_think_preset, "local_preset_think"
+        if norm_task in ("deep", "architecture", "curiosity") or (user_text and _EXPLICIT_DEEP_RE.search(user_text)):
+            return self.local_deep_preset, "local_preset_deep"
+        return self.local_fast_preset, "primary_local"
+
+    def get_local_route(self, user_text: str = "", task_type: str = "fast") -> RouteDecision:
+        """Retorna a rota local primária (ou preset Router Mode correspondente)."""
         assert self._local_client is not None
+        model_name, reason = self.resolve_local_preset(user_text=user_text, task_type=task_type)
         return RouteDecision(
             provider="local",
             client=self._local_client,
-            model=self.local_model,
-            reason="primary_local",
+            model=model_name,
+            reason=reason,
             is_fallback=False,
         )
 
@@ -275,6 +302,7 @@ class ModelRouter:
         user_text: str = "",
         estimated_chars: int = 0,
         force_fallback: bool = False,
+        task_type: str = "fast",
     ) -> RouteDecision:
         """Seleciona a melhor rota preservando prioridade local e transparência no fallback."""
         if (force_fallback or self.should_escalate_explicitly(user_text)) and self.is_fallback_configured():
@@ -288,7 +316,7 @@ class ModelRouter:
                 return fb
 
         if await self.is_local_llm_available():
-            return self.get_local_route()
+            return self.get_local_route(user_text=user_text, task_type=task_type)
 
         if self.is_fallback_configured() and self.allow_on_local_offline:
             fb = self.get_fallback_route(reason="local_offline")
