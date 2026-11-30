@@ -100,18 +100,61 @@ class IdleDreamer:
             os.getenv("IDLE_PROACTIVE_QUESTION_COOLDOWN_SECONDS") or "21600"
         )
         self.max_vram_used_mib = float(os.getenv("IDLE_MAX_VRAM_USED_MIB") or "3500")
+        self.max_gtt_used_mib = float(os.getenv("IDLE_MAX_GTT_USED_MIB") or "1536")
 
     @staticmethod
-    def _read_amd_vram_used_mib() -> float | None:
-        for card in sorted(Path("/sys/class/drm").glob("card*/device/mem_info_vram_used")):
+    def _read_amd_drm_metric_mib(filename: str) -> float | None:
+        for card in sorted(Path("/sys/class/drm").glob(f"card*/device/{filename}")):
             try:
                 return int(card.read_text(encoding="utf-8").strip()) / (1024**2)
             except Exception:
                 continue
         return None
 
+    @classmethod
+    def _read_amd_vram_used_mib(cls) -> float | None:
+        return cls._read_amd_drm_metric_mib("mem_info_vram_used")
+
+    @classmethod
+    def _read_amd_gtt_used_mib(cls) -> float | None:
+        return cls._read_amd_drm_metric_mib("mem_info_gtt_used")
+
+    @staticmethod
+    async def record_user_interaction(bus: EventBus | None = None) -> None:
+        """Registra o timestamp UTC da última interação humana para o guarda de inatividade."""
+        try:
+            target_bus = bus or EventBus.get_instance()
+            await target_bus.set_state(
+                "last_user_interaction",
+                {"timestamp": datetime.now(timezone.utc).isoformat()},
+                expire_seconds=86400,
+            )
+        except Exception:
+            pass
+
+    async def is_user_inactive(self) -> tuple[bool, str]:
+        """Garante que a usuária está inativa há >= `min_inactivity_minutes` antes de trocar modelo."""
+        try:
+            state = await self.bus.get_state("last_user_interaction")
+        except Exception:
+            return True, "no_redis_state"
+
+        if not state or not state.get("timestamp"):
+            return True, "no_recent_interaction_recorded"
+
+        try:
+            last_dt = datetime.fromisoformat(str(state["timestamp"]))
+            if last_dt.tzinfo is None:
+                last_dt = last_dt.replace(tzinfo=timezone.utc)
+            elapsed_min = (datetime.now(timezone.utc) - last_dt).total_seconds() / 60.0
+            if elapsed_min < self.min_inactivity_minutes:
+                return False, f"user_recently_active:{elapsed_min:.1f}m<{self.min_inactivity_minutes}m"
+            return True, f"user_inactive:{elapsed_min:.1f}m"
+        except Exception:
+            return True, "invalid_timestamp"
+
     def is_gpu_free_for_idle_work(self) -> tuple[bool, str]:
-        """Guarda 0% GPU: bloqueia se há jogo/render pesado ou VRAM ocupada por outro app."""
+        """Guarda 0% GPU: bloqueia se há jogo/render pesado, VRAM ocupada ou GTT spillover ativo."""
         try:
             for proc in psutil.process_iter(["name"]):
                 pname = (proc.info.get("name") or "").lower()
@@ -119,6 +162,10 @@ class IdleDreamer:
                     return False, f"heavy_process_active:{pname}"
         except Exception:
             pass
+
+        gtt_used = self._read_amd_gtt_used_mib()
+        if gtt_used is not None and gtt_used > self.max_gtt_used_mib:
+            return False, f"gtt_spillover:{gtt_used:.0f}MiB"
 
         vram_used = self._read_amd_vram_used_mib()
         if vram_used is not None and vram_used > self.max_vram_used_mib:
@@ -257,6 +304,11 @@ class IdleDreamer:
         if not self.enabled and not force:
             return None
 
+        inactive_ok, inactive_reason = await self.is_user_inactive()
+        if not inactive_ok and not force:
+            logger.debug(f"[IdleDreamer] Pulando tédio/curiosidade ({inactive_reason}).")
+            return None
+
         gpu_ok, gpu_reason = self.is_gpu_free_for_idle_work()
         if not gpu_ok and not force:
             logger.debug(f"[IdleDreamer] Pulando tédio/curiosidade ({gpu_reason}).")
@@ -327,6 +379,11 @@ class IdleDreamer:
     ) -> dict[str, Any] | None:
         """Ciclo profundo de sonho/auto-avaliação: cruza ações, saídas e feedbacks DPO."""
         if not self.enabled and not force:
+            return None
+
+        inactive_ok, inactive_reason = await self.is_user_inactive()
+        if not inactive_ok and not force:
+            logger.debug(f"[IdleDreamer] Pulando sonho/auto-avaliação ({inactive_reason}).")
             return None
 
         gpu_ok, gpu_reason = self.is_gpu_free_for_idle_work()

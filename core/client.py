@@ -453,7 +453,9 @@ async def chat(
     4. Executa ferramentas síncronas/assíncronas sem bloquear o event loop.
     """
     from core.clock import get_now_ptbr
+    from memory.idle_dreamer import IdleDreamer
 
+    await IdleDreamer.record_user_interaction()
     now_str = get_now_ptbr()
 
     payload_messages = [dict(m) for m in messages]

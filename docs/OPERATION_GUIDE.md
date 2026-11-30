@@ -46,8 +46,8 @@ Em um terminal dedicado, inicie o `llama-server` apontando para o modelo Qwen2.5
 # LLAMA_PROFILE=router ./start_brain.sh
 # Presets definidos em models_preset.ini:
 #   - qwen-coder      (Qwen2.5-7B 100% GPU: ~42.7 tok/s, Warm TTFT ~144 ms)
-#   - aigis-deep      (Gemma 4 26B-A4B QAT sem thinking: ~28.0 tok/s, Warm TTFT ~418 ms, tool calling verificado)
-#   - aigis-think     (Gemma 4 26B-A4B QAT com thinking ON: ideal para consolidacao/arquitetura profunda)
+#   - aigis-deep      (Gemma 4 26B-A4B QAT sem thinking, n-cpu-moe=24: ~26.8 tok/s, ~5.91 GiB VRAM / 2.27 GiB livres)
+#   - aigis-think     (Gemma 4 26B-A4B QAT com thinking ON, n-cpu-moe=24: ideal para consolidacao/arquitetura profunda)
 #   - aigis-qwen3-moe (Qwen3-30B-A3B: ~23.3 tok/s, 12L GPU / 36L CPU)
 # Perfil MoE dedicado (manual):
 # LLAMA_PROFILE=moe LLAMA_CPU_MOE=20 LLAMA_REASONING=off LLAMA_REASONING_BUDGET=0 ./start_brain.sh

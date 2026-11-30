@@ -78,3 +78,8 @@ Este documento reúne os principais **artigos científicos seminais (*papers*)**
    - Guia prático conectando teoria de MoEs à inferência em hardware limitado ([huggingface.co/blog/moe](https://huggingface.co/blog/moe)).
 6. **Estudos de Ablação (*Ablation Studies*) na Prática:**
    - Metodologia aplicada diretamente no registro experimental da Aigis em [docs/benchmarks/BENCHMARK_LOG.md](benchmarks/BENCHMARK_LOG.md) (isolando KV `f16` vs `q8_0`, Flash Attention `on` vs `off`, prefixo frio vs cacheado e impacto `0-VRAM` do OCR em CPU).
+7. **Roofline Model, Largura de Banda & Física de Inferência LLM:**
+   - **EleutherAI — Transformer Math 101:** contas de guardanapo de VRAM (pesos + KV cache + ativações) e por que *decode* (`batch=1`) é *memory-bandwidth bound* ([blog.eleuther.ai/transformer-math](https://blog.eleuther.ai/transformer-math/)).
+   - **Google DeepMind / Jax-ML — How to Scale Your Model (Roofline & Arithmetic Intensity):** intensidade aritmética (FLOPs/byte) aplicada a GPUs e CPUs ([jax-ml.github.io/scaling-book/roofline](https://jax-ml.github.io/scaling-book/roofline/)).
+   - **vLLM / PagedAttention (`arXiv:2309.06180`):** fragmentação de KV Cache em VRAM e custo de invalidação de prefixo ([arxiv.org/abs/2309.06180](https://arxiv.org/abs/2309.06180)).
+   - **Linux DRM / `amdgpu` Memory Pools (VRAM vs GTT):** como o driver AMD faz *spillover* silencioso de VRAM para RAM via PCIe quando a margem acaba (monitorado via `/sys/class/drm/card*/device/mem_info_gtt_used`).

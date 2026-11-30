@@ -83,6 +83,7 @@ def test_idle_dreamer_boredom_persists_reflection_and_emits_proactive_question(
 
     fake_bus = SimpleNamespace(
         get_client=AsyncMock(return_value=SimpleNamespace(set=AsyncMock(return_value=True))),
+        get_state=AsyncMock(return_value=None),
         publish_proactive_alert=AsyncMock(return_value="1-0"),
     )
 
@@ -137,3 +138,28 @@ def test_idle_dreamer_boredom_persists_reflection_and_emits_proactive_question(
     call_kwargs = fake_bus.publish_proactive_alert.call_args.kwargs
     assert call_kwargs["event_type"] == "idle_curiosity_question"
     assert call_kwargs["metadata"]["validated"] is False
+
+
+def test_idle_dreamer_blocks_when_user_recently_active_or_gtt_spillover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import datetime, timezone
+
+    recent_bus = SimpleNamespace(
+        get_state=AsyncMock(
+            return_value={"timestamp": datetime.now(timezone.utc).isoformat()}
+        ),
+    )
+    dreamer = IdleDreamer(
+        bus=recent_bus,  # type: ignore[arg-type]
+        vault_path=tmp_path,
+        reflections_dir=tmp_path / "reflections",
+    )
+    ok_inactive, reason_inactive = asyncio.run(dreamer.is_user_inactive())
+    assert ok_inactive is False
+    assert reason_inactive.startswith("user_recently_active:")
+
+    monkeypatch.setattr(IdleDreamer, "_read_amd_gtt_used_mib", classmethod(lambda cls: 2400.0))
+    ok_gpu, reason_gpu = dreamer.is_gpu_free_for_idle_work()
+    assert ok_gpu is False
+    assert reason_gpu.startswith("gtt_spillover:")
