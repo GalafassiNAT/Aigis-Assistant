@@ -97,10 +97,10 @@ class WorkspaceHub:
             return {
                 "file": latest["file"],
                 "date": latest["date"],
-                "humor": latest["humor"],
-                "energia": latest["energia"],
-                "foco": latest["foco"],
-                "log_tcc": latest["log_tcc"],
+                "humor": latest.get("humor", ""),
+                "energia": latest.get("energia", ""),
+                "foco": latest.get("foco", ""),
+                "log_tcc": latest.get("log_tcc", ""),
             }
         except Exception as e:
             logger.warning(f"[WorkspaceHub] Erro ao ler Daily Notes via grafo: {e}")
@@ -141,8 +141,8 @@ class WorkspaceHub:
         # Resumo legível para o Prompt de Sistema da Aigis
         summary_lines = []
         if daily:
-            summary_lines.append(f"Última Daily Note ({daily['date']}): Foco: {daily['foco'] or 'Geral'}")
-            if daily['log_tcc']:
+            summary_lines.append(f"Última Daily Note ({daily['date']}): Foco: {daily.get('foco') or 'Geral'}")
+            if daily.get("log_tcc"):
                 summary_lines.append(f"Andamento TCC: {daily['log_tcc'][:120]}")
 
         active_projects = [f"{r['name']} ({r['branch']})" for r in repos]

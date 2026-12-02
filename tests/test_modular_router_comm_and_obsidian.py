@@ -203,3 +203,121 @@ def test_obsidian_graph_index_daily_links_exclusions_and_aigis_brain(tmp_path: P
 
     with pytest.raises(ValueError):
         graph.write_aigis_brain_note("../fora_do_brain", "Invasão", "bloqueado")
+
+
+def test_daily_notes_template_agnostic_and_tasks(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    daily = vault / "Daily Notes"
+    daily.mkdir(parents=True)
+    cfg_path = tmp_path / "obsidian_config.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "vault_path": str(vault),
+                "daily_notes_rel_path": "Daily Notes",
+                "daily_notes_regex": r"^(\d{4}-\d{2}-\d{2})\s*\([^)]+\)$",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    (daily / "2026-12-02 (Wednesday).md").write_text(
+        "---\nmood: calm and focused\nenergy: 7/10\n---\n\n"
+        "## Today's Priority\nFinish parser refactor.\n\n"
+        "## Checklist\n- [ ] Write unit tests\n- [x] Remove hardcoded Log TCC\n",
+        encoding="utf-8",
+    )
+
+    graph = ObsidianGraphIndex(config_path=cfg_path)
+    win = graph.get_daily_notes_window(days=7)
+    latest = win["daily"][-1]
+    assert latest["humor"] == "calm and focused"
+    assert latest["energia"] == "7/10"
+    assert "Finish parser refactor." in latest["foco"]
+    assert "Today's Priority" in latest["sections"]
+    assert latest["tasks"]["open"] == ["Write unit tests"]
+    assert latest["tasks"]["done"] == ["Remove hardcoded Log TCC"]
+
+
+def test_daily_schema_discovery_closed_set_and_caching(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    daily = vault / "Daily Notes"
+    daily.mkdir(parents=True)
+    cfg_path = tmp_path / "obsidian_config.json"
+    cfg_path.write_text(json.dumps({"vault_path": str(vault)}), encoding="utf-8")
+
+    (daily / "2026-12-02 (Wednesday).md").write_text(
+        "---\nvibe_do_dia: produtiva\nbateria: 80%\n---\n\n"
+        "## Agenda do Dia\nEstudar compiladores.\n\n"
+        "## Diário Pessoal\nDia tranquilo.\n",
+        encoding="utf-8",
+    )
+
+    mock_create = AsyncMock(
+        return_value=SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content=json.dumps(
+                            {
+                                "mood_keys": ["vibe_do_dia", "chave_alucinada"],
+                                "energy_keys": ["bateria"],
+                                "focus_sections": ["Agenda do Dia", "Seção Inexistente"],
+                                "reflection_sections": ["Diário Pessoal"],
+                            }
+                        )
+                    )
+                )
+            ]
+        )
+    )
+    fake_router = SimpleNamespace(
+        is_local_llm_available=AsyncMock(return_value=True),
+        get_local_route=lambda task_type="fast": SimpleNamespace(
+            client=SimpleNamespace(
+                chat=SimpleNamespace(completions=SimpleNamespace(create=mock_create))
+            ),
+            model="qwen-coder",
+        ),
+    )
+
+    graph = ObsidianGraphIndex(config_path=cfg_path)
+    discovered = asyncio.run(graph.discover_daily_schema_once(router=fake_router))
+    assert discovered is not None
+    assert discovered["mood_keys"] == ["vibe_do_dia"]
+    assert discovered["energy_keys"] == ["bateria"]
+    assert discovered["focus_sections"] == ["Agenda do Dia"]
+    assert "chave_alucinada" not in discovered["mood_keys"]
+    assert "Seção Inexistente" not in discovered["focus_sections"]
+    assert mock_create.await_count == 1
+
+    # Segunda execução com mesmo template deve usar cache em disco sem chamar LLM
+    graph_reloaded = ObsidianGraphIndex(config_path=cfg_path)
+    cached = asyncio.run(graph_reloaded.discover_daily_schema_once(router=fake_router))
+    assert cached == discovered
+    assert mock_create.await_count == 1
+
+    win = graph_reloaded.get_daily_notes_window(days=7)
+    latest = win["daily"][-1]
+    assert latest["humor"] == "produtiva"
+    assert latest["energia"] == "80%"
+    assert latest["foco"] == "Estudar compiladores."
+
+
+def test_daily_notes_freeform_prose_fallback(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    daily = vault / "Daily Notes"
+    daily.mkdir(parents=True)
+    cfg_path = tmp_path / "obsidian_config.json"
+    cfg_path.write_text(json.dumps({"vault_path": str(vault)}), encoding="utf-8")
+
+    (daily / "2026-12-02 (Wednesday).md").write_text(
+        "Hoje acordei meio cansada depois de debugar Vulkan, mas consegui fechar os testes do módulo novo e fiquei aliviada.",
+        encoding="utf-8",
+    )
+
+    graph = ObsidianGraphIndex(config_path=cfg_path)
+    snapshot = graph.compile_mood_snapshot(max_chars=320)
+    assert snapshot.startswith("Daily(2026-12-02):")
+    assert len(snapshot) <= 320
+    assert "debugar Vulkan" in snapshot

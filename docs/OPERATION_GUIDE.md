@@ -178,6 +178,7 @@ python -m ruff format core interfaces memory perception tools
 
 A Aigis aprende e extrai dados de treinamento continuamente a partir do uso real:
 - **Estado Dinâmico da Persona (`data/persona_state.json`):** Contém humor atual, afinidade com o usuário e gírias/termos aprendidos.
+- **Template Opcional de Daily Note (`docs/templates/daily_note_example.md`):** Esqueleto inicial recomendado para o Obsidian (a Aigis também suporta qualquer template customizado via descoberta única em `ObsidianGraphIndex.discover_daily_schema_once`).
 - **Dataset SFT (`data/training/aigis_sft.jsonl`):** Conversas multi-turn de alta qualidade gravadas para supervised fine-tuning.
 - **Dataset DPO (`data/training/aigis_dpo.jsonl`):** Pares de preferência (`chosen`/`rejected`) capturados quando o usuário corrige a assistente.
 - Para detalhes sobre o processo de fine-tuning LoRA, consulte o [Plano de Fine-Tuning LoRA](LORA_FINETUNING_PLAN.md).

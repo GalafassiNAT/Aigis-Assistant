@@ -12,6 +12,7 @@ estourar o contexto do LLM:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -27,7 +28,13 @@ load_dotenv()
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = ROOT / "data" / "obsidian_config.json"
+DEFAULT_MOOD_CACHE_PATH = ROOT / "data" / "reflections" / "daily_mood_cache.json"
 DEFAULT_VAULT_PATH = ""
+
+_DEFAULT_MOOD_KEYS = ("humor", "mood", "sentimento", "feeling")
+_DEFAULT_ENERGY_KEYS = ("energia", "energy")
+_DEFAULT_FOCUS_HINTS = ("foco", "focus", "prioridade", "priority", "today", "metas", "goals", "objetivo")
+_DEFAULT_REFLECTION_HINTS = ("reflex", "diario", "diário", "journal", "notas", "notes", "pensamentos", "thoughts")
 
 DEFAULT_OBSIDIAN_CONFIG: dict[str, Any] = {
     "vault_path": DEFAULT_VAULT_PATH,
@@ -48,6 +55,8 @@ DEFAULT_OBSIDIAN_CONFIG: dict[str, Any] = {
 _WIKILINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
 _TAG_RE = re.compile(r"(?:^|\s)#([A-Za-zÀ-ÿ0-9_-]{2,})")
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*(?:\n|$)", re.DOTALL)
+_HEADING_RE = re.compile(r"^#{2,3}\s+(.+?)\s*$", re.MULTILINE)
+_TASK_RE = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*$", re.MULTILINE)
 
 
 def load_obsidian_config(config_path: Path | None = None) -> dict[str, Any]:
@@ -121,6 +130,177 @@ class ObsidianGraphIndex:
         self.stem_to_rels: dict[str, list[str]] = {}
         self.forward_links: dict[str, set[str]] = {}
         self.backlinks: dict[str, set[str]] = {}
+        mood_cache_env = (os.getenv("AIGIS_DAILY_MOOD_CACHE") or "").strip()
+        self.mood_cache_path = Path(mood_cache_env) if mood_cache_env else DEFAULT_MOOD_CACHE_PATH
+
+    @staticmethod
+    def _extract_markdown_sections(body: str) -> dict[str, str]:
+        """Extrai todas as seções `##` / `###` genericamente em `{heading: corpo}` (0% GPU)."""
+        sections: dict[str, str] = {}
+        matches = list(_HEADING_RE.finditer(body or ""))
+        for idx, match in enumerate(matches):
+            heading = match.group(1).strip()
+            start = match.end()
+            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(body)
+            sections[heading] = (body[start:end] or "").strip()
+        return sections
+
+    @staticmethod
+    def _extract_tasks(body: str) -> dict[str, list[str]]:
+        """Extrai checkboxes abertos e concluídos (`- [ ]` / `- [x]`) do Markdown."""
+        open_tasks: list[str] = []
+        done_tasks: list[str] = []
+        for state, text in _TASK_RE.findall(body or ""):
+            cleaned = text.strip()
+            if not cleaned:
+                continue
+            if state.lower() == "x":
+                done_tasks.append(cleaned)
+            else:
+                open_tasks.append(cleaned)
+        return {"open": open_tasks, "done": done_tasks}
+
+    @staticmethod
+    def compute_schema_signature(frontmatter_keys: list[str], section_headings: list[str]) -> str:
+        """Gera assinatura determinística `sha256[:12]` para o esqueleto da nota diária."""
+        norm_fm = sorted({k.strip().lower() for k in frontmatter_keys if k.strip()})
+        norm_sec = sorted({s.strip().lower() for s in section_headings if s.strip()})
+        payload = json.dumps({"fm": norm_fm, "sec": norm_sec}, ensure_ascii=False)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+
+    @staticmethod
+    def _heuristic_daily_schema(
+        frontmatter_keys: list[str], section_headings: list[str]
+    ) -> dict[str, Any]:
+        mood_keys = [k for k in frontmatter_keys if k.lower() in _DEFAULT_MOOD_KEYS]
+        energy_keys = [k for k in frontmatter_keys if k.lower() in _DEFAULT_ENERGY_KEYS]
+        focus_sections = [
+            h for h in section_headings if any(hint in h.lower() for hint in _DEFAULT_FOCUS_HINTS)
+        ]
+        reflection_sections = [
+            h for h in section_headings if any(hint in h.lower() for hint in _DEFAULT_REFLECTION_HINTS)
+        ]
+        return {
+            "signature": ObsidianGraphIndex.compute_schema_signature(frontmatter_keys, section_headings),
+            "mood_keys": mood_keys,
+            "energy_keys": energy_keys,
+            "focus_sections": focus_sections,
+            "reflection_sections": reflection_sections,
+        }
+
+    def _save_config(self) -> None:
+        cfg_path = self.config_path or Path(
+            os.getenv("OBSIDIAN_CONFIG_PATH") or str(DEFAULT_CONFIG_PATH)
+        )
+        try:
+            cfg_path.parent.mkdir(parents=True, exist_ok=True)
+            cfg_path.write_text(json.dumps(self.config, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    def _load_daily_mood_cache(self) -> dict[str, dict[str, Any]]:
+        if not self.mood_cache_path.exists():
+            return {}
+        try:
+            data = json.loads(self.mood_cache_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    async def discover_daily_schema_once(self, router: Any = None) -> dict[str, Any] | None:
+        """Descobre em conjunto fechado (1x por assinatura de template) o mapa das Daily Notes."""
+        self.build_index()
+        daily_nodes = sorted(
+            (n for n in self.nodes_by_rel.values() if n.daily_date),
+            key=lambda n: n.daily_date or "",
+        )
+        if not daily_nodes:
+            return None
+
+        latest = daily_nodes[-1]
+        try:
+            raw_text = latest.full_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+
+        fm, body = self._parse_frontmatter(raw_text)
+        sections = self._extract_markdown_sections(body)
+        fm_keys = list(fm.keys())
+        sec_headings = list(sections.keys())
+        sig = self.compute_schema_signature(fm_keys, sec_headings)
+
+        cached = self.config.get("daily_schema")
+        if isinstance(cached, dict) and cached.get("signature") == sig:
+            return cached
+
+        schema = self._heuristic_daily_schema(fm_keys, sec_headings)
+        if not fm_keys and not sec_headings:
+            self.config["daily_schema"] = schema
+            self._save_config()
+            return schema
+
+        if router is None:
+            from core.model_router import ModelRouter
+
+            router = ModelRouter.get_instance()
+
+        try:
+            if await router.is_local_llm_available():
+                route = router.get_local_route(task_type="fast")
+                prompt = (
+                    "Classifique APENAS usando os nomes exatos fornecidos abaixo quais chaves de frontmatter "
+                    "e títulos de seção representam humor/sentimento, energia, foco/objetivos e reflexões.\n"
+                    "NUNCA invente chaves nem gere regex. Responda ESTRITAMENTE em JSON válido:\n"
+                    '{"mood_keys": [], "energy_keys": [], "focus_sections": [], "reflection_sections": []}\n\n'
+                    f"Chaves de frontmatter permitidas: {json.dumps(fm_keys, ensure_ascii=False)}\n"
+                    f"Títulos de seção permitidos: {json.dumps(sec_headings, ensure_ascii=False)}"
+                )
+                resp = await route.client.chat.completions.create(
+                    model=route.model,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0.0,
+                    max_tokens=180,
+                )
+                raw_reply = (resp.choices[0].message.content or "").strip()
+                m_json = re.search(r"\{.*\}", raw_reply, re.DOTALL)
+                if m_json:
+                    parsed = json.loads(m_json.group(0))
+                    if isinstance(parsed, dict):
+                        allowed_fm = {k.lower(): k for k in fm_keys}
+                        allowed_sec = set(sec_headings)
+                        schema = {
+                            "signature": sig,
+                            "mood_keys": [
+                                allowed_fm[k.lower()]
+                                for k in parsed.get("mood_keys", [])
+                                if isinstance(k, str) and k.lower() in allowed_fm
+                            ]
+                            or schema["mood_keys"],
+                            "energy_keys": [
+                                allowed_fm[k.lower()]
+                                for k in parsed.get("energy_keys", [])
+                                if isinstance(k, str) and k.lower() in allowed_fm
+                            ]
+                            or schema["energy_keys"],
+                            "focus_sections": [
+                                s
+                                for s in parsed.get("focus_sections", [])
+                                if isinstance(s, str) and s in allowed_sec
+                            ]
+                            or schema["focus_sections"],
+                            "reflection_sections": [
+                                s
+                                for s in parsed.get("reflection_sections", [])
+                                if isinstance(s, str) and s in allowed_sec
+                            ]
+                            or schema["reflection_sections"],
+                        }
+        except Exception:
+            pass
+
+        self.config["daily_schema"] = schema
+        self._save_config()
+        return schema
 
     @classmethod
     def get_instance(cls) -> "ObsidianGraphIndex":
@@ -363,26 +543,62 @@ class ObsidianGraphIndex:
         }
 
     def get_daily_notes_window(self, days: int = 7) -> dict[str, list[dict[str, Any]]]:
-        """Retorna janela diária (últimas 2) e semanal (`days`) ordenadas por `YYYY-MM-DD`."""
+        """Retorna janela diária (últimas 2) e semanal (`days`) via extrator agnóstico de template."""
         self.build_index()
         daily_nodes = [n for n in self.nodes_by_rel.values() if n.daily_date]
         daily_nodes.sort(key=lambda n: n.daily_date or "")
+        cached_schema = self.config.get("daily_schema") if isinstance(self.config.get("daily_schema"), dict) else {}
+        mood_cache = self._load_daily_mood_cache()
+
+        def _first_match(mapping: dict[str, str], candidate_keys: list[str]) -> str:
+            for key in candidate_keys:
+                val = mapping.get(key) or mapping.get(key.lower())
+                if val and str(val).strip():
+                    return str(val).strip()
+            return ""
 
         def _parse_daily(node: ObsidianNoteNode) -> dict[str, Any]:
             try:
                 raw = node.full_path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 raw = ""
-            foco_m = re.search(r"## 🎯 Foco de Hoje[^\n]*\n(.*?)(?=\n##|\Z)", raw, re.DOTALL)
-            tcc_m = re.search(r"## 🦅 Log TCC[^\n]*\n(.*?)(?=\n##|\Z)", raw, re.DOTALL)
+            fm, body = self._parse_frontmatter(raw)
+            sections = self._extract_markdown_sections(body)
+            tasks = self._extract_tasks(body)
+            heur = self._heuristic_daily_schema(list(fm.keys()), list(sections.keys()))
+
+            mood_keys = list(cached_schema.get("mood_keys") or []) + heur["mood_keys"]
+            energy_keys = list(cached_schema.get("energy_keys") or []) + heur["energy_keys"]
+            focus_keys = list(cached_schema.get("focus_sections") or []) + heur["focus_sections"]
+            refl_keys = list(cached_schema.get("reflection_sections") or []) + heur["reflection_sections"]
+
+            date_str = node.daily_date or node.stem.split()[0]
+            humor = _first_match(fm, mood_keys)
+            energia = _first_match(fm, energy_keys)
+            foco = _first_match(sections, focus_keys)
+            reflexao = _first_match(sections, refl_keys)
+            if not foco and tasks["open"]:
+                foco = "; ".join(tasks["open"][:3])
+
+            prose_mood = ""
+            cached_entry = mood_cache.get(date_str)
+            if isinstance(cached_entry, dict) and abs(float(cached_entry.get("mtime") or 0) - node.mtime) < 1.0:
+                prose_mood = str(cached_entry.get("summary") or "").strip()
+            elif not humor and not sections:
+                # Fallback limpo para nota diária em texto corrido puro (sem frontmatter nem seções `##`)
+                prose_mood = " ".join(body.strip().splitlines())[:240]
+
             return {
                 "file": node.full_path.name,
                 "relative_path": node.relative_path,
-                "date": node.daily_date or node.stem.split()[0],
-                "humor": node.frontmatter.get("humor", ""),
-                "energia": node.frontmatter.get("energia", ""),
-                "foco": foco_m.group(1).strip() if foco_m else "",
-                "log_tcc": tcc_m.group(1).strip() if tcc_m else "",
+                "date": date_str,
+                "humor": humor or prose_mood,
+                "energia": energia,
+                "foco": foco,
+                "reflexao": reflexao,
+                "sections": sections,
+                "tasks": tasks,
+                "log_tcc": "",
                 "snippet": node.snippet[:300],
             }
 
