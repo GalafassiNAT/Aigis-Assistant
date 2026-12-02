@@ -2,7 +2,7 @@
 Scanner e Monitor de Workspace Geral para a Aigis.
 Agrega informações sobre:
 1. Obsidian Vault (Notas Diárias, TCC, Metas, Ideias, Status)
-2. Projetos em desenvolvimento em /home/nora/Projects (Branches Git, Últimos Commits, Dirty Files)
+2. Projetos em desenvolvimento em `PROJECTS_PATH` (Branches Git, Últimos Commits, Dirty Files)
 3. Google Calendar & Gmail (quando autenticado)
 4. Perfil de hábitos e interesses do usuário compilado para a Aigis
 """
@@ -14,22 +14,21 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from dotenv import load_dotenv
 from loguru import logger
 
 from core.bus import CH_PROACTIVE_ALERTS, EventBus
 from perception.obsidian_graph import ObsidianGraphIndex
 
-VAULT_DIR = Path(
-    os.getenv(
-        "OBSIDIAN_VAULT_PATH",
-        "/home/nora/Obsidian Vaults/Vault-Obisidian",
-    )
-)
-PROJECTS_DIR = Path(os.getenv("PROJECTS_PATH", "/home/nora/Projects"))
+load_dotenv()
+
+_raw_vault = (os.getenv("OBSIDIAN_VAULT_PATH") or "").strip()
+VAULT_DIR: Path | None = Path(_raw_vault).expanduser() if _raw_vault else None
+PROJECTS_DIR = Path(os.getenv("PROJECTS_PATH") or str(Path.home() / "Projects")).expanduser()
 
 
 class WorkspaceHub:
-    def __init__(self, vault_path: Path = VAULT_DIR, projects_path: Path = PROJECTS_DIR):
+    def __init__(self, vault_path: Path | None = VAULT_DIR, projects_path: Path = PROJECTS_DIR):
         self.vault_path = vault_path
         self.projects_path = projects_path
         self.bus = EventBus.get_instance()
@@ -86,6 +85,8 @@ class WorkspaceHub:
 
     def scan_latest_daily_notes(self) -> dict[str, Any] | None:
         """Lê a nota diária mais recente via `ObsidianGraphIndex` (caminho/regex configuráveis)."""
+        if not self.vault_path or not self.vault_path.exists():
+            return None
         try:
             graph = ObsidianGraphIndex(vault_path=self.vault_path)
             window = graph.get_daily_notes_window(days=7)
@@ -112,7 +113,7 @@ class WorkspaceHub:
     def scan_user_topics_and_studies(self) -> list[str]:
         """Varre tópicos de estudo ativos (Chinese, Studying, NOS, Livros)."""
         topics = []
-        if not self.vault_path.exists():
+        if not self.vault_path or not self.vault_path.exists():
             return topics
 
         study_dir = self.vault_path / "Studying"

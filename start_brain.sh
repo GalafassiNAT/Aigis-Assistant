@@ -51,6 +51,7 @@ if [ "$LLAMA_PROFILE" = "router" ]; then
     SLEEP_IDLE="${LLAMA_SLEEP_IDLE_SECONDS:-300}"
     if [ ! -f "$PRESET_FILE" ]; then
         echo "[ERRO] Arquivo de presets nao encontrado em: $PRESET_FILE"
+        echo "Copie o template: cp models_preset.ini.example models_preset.ini"
         exit 1
     fi
     echo "============================================================"
@@ -72,7 +73,7 @@ fi
 if [ ! -f "$MODEL_PATH" ]; then
     echo "[ERRO] Modelo GGUF nao encontrado em: $MODEL_PATH"
     if [ "$LLAMA_PROFILE" = "moe" ]; then
-        echo "Baixe com: /home/nora/micromamba/envs/aigis/bin/python tests/benchmark_moe_ablation.py --download UD-Q4_K_XL"
+        echo "Baixe com: python tests/benchmark_moe_ablation.py --download UD-Q4_K_XL"
     fi
     exit 1
 fi

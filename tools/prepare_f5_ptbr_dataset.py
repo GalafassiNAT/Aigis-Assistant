@@ -30,9 +30,7 @@ WAVS_DIR = OUTPUT_DIR / "wavs"
 PREPPED_DIR = OUTPUT_DIR / "prepped"
 METADATA_CSV = OUTPUT_DIR / "metadata.csv"
 
-PARQUET_PATH = Path(
-    "/home/nora/.cache/huggingface/hub/datasets--freds0--cml_tts_dataset_portuguese/snapshots/f016b76dd2e2c0aaf5f96ff78bd65601f8c4068b/data/dev-00000-of-00001.parquet"
-)
+PARQUET_PATH = Path(os.getenv("F5_PARQUET_PATH") or "")
 AIGIS_RAW_MP3 = Path("training/voice_sources/raw/Aigis English Voice Lines.mp3")
 ASSISTANT_DIR = Path("training/tts_distillation/dataset")
 

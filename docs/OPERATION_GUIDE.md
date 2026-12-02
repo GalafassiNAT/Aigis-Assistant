@@ -43,6 +43,8 @@ Em um terminal dedicado, inicie o `llama-server` apontando para o modelo Qwen2.5
 ```bash
 ./start_brain.sh
 # Perfil Router (RECOMENDADO — Hot-Swap NVMe <-> VRAM automatico, 0 MB VRAM no idle):
+# Antes da primeira execucao, copie e ajuste seu arquivo de presets local (ignorado pelo git):
+# cp models_preset.ini.example models_preset.ini
 # LLAMA_PROFILE=router ./start_brain.sh
 # Presets definidos em models_preset.ini:
 #   - qwen-coder      (Qwen2.5-7B 100% GPU: ~42.7 tok/s, Warm TTFT ~144 ms)

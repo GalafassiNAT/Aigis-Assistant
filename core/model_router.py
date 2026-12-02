@@ -26,6 +26,7 @@ load_dotenv()
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PRESET_FILE = ROOT / "models_preset.ini"
+DEFAULT_PRESET_EXAMPLE_FILE = ROOT / "models_preset.ini.example"
 DEFAULT_KV_CACHE_DIR = ROOT / "data" / "kv_cache"
 DEFAULT_LOCAL_URL = "http://localhost:8080/v1"
 DEFAULT_LOCAL_MODEL = "qwen-coder"
@@ -214,7 +215,12 @@ class ModelRouter:
         """Recarrega variáveis de ambiente, registro do `models_preset.ini` e caches."""
         self.local_url = (os.getenv("LLAMA_SERVER_URL") or DEFAULT_LOCAL_URL).strip()
         preset_env = (os.getenv("LLAMA_MODELS_PRESET") or "").strip()
-        self.preset_path = Path(preset_env).expanduser() if preset_env else DEFAULT_PRESET_FILE
+        if preset_env:
+            self.preset_path = Path(preset_env).expanduser()
+        elif DEFAULT_PRESET_FILE.exists():
+            self.preset_path = DEFAULT_PRESET_FILE
+        else:
+            self.preset_path = DEFAULT_PRESET_EXAMPLE_FILE
         kv_dir_env = (os.getenv("AIGIS_KV_CACHE_DIR") or "").strip()
         self.kv_cache_dir = Path(kv_dir_env).expanduser() if kv_dir_env else DEFAULT_KV_CACHE_DIR
 

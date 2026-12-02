@@ -20,11 +20,14 @@ from pathlib import Path
 from typing import Any
 
 import psutil
+from dotenv import load_dotenv
 from loguru import logger
 
 from core.bus import EventBus
 from core.communication_router import CommunicationRouter, ProactiveIntent
 from core.model_router import ModelRouter
+
+load_dotenv()
 
 ROOT = Path(__file__).resolve().parent.parent
 REFLECTIONS_DIR = ROOT / "data" / "reflections"
@@ -32,7 +35,8 @@ DREAM_JOURNAL_PATH = REFLECTIONS_DIR / "dream_journal.jsonl"
 CURIOSITY_STATE_PATH = REFLECTIONS_DIR / "curiosity_state.json"
 DPO_DATASET_PATH = ROOT / "data" / "training" / "aigis_dpo.jsonl"
 
-DEFAULT_OBSIDIAN_VAULT = Path("/home/nora/Obsidian Vaults/Vault-Obisidian")
+_raw_vault = (os.getenv("OBSIDIAN_VAULT_PATH") or "").strip()
+DEFAULT_OBSIDIAN_VAULT: Path | None = Path(_raw_vault).expanduser() if _raw_vault else None
 
 _HEAVY_GPU_PROCS = (
     "steam",
@@ -86,9 +90,13 @@ class IdleDreamer:
     ) -> None:
         self.bus = bus or EventBus.get_instance()
         self.router = router or ModelRouter.get_instance()
-        self.vault_path = vault_path or Path(
-            os.getenv("OBSIDIAN_VAULT_PATH") or str(DEFAULT_OBSIDIAN_VAULT)
-        )
+        raw_env_vault = (os.getenv("OBSIDIAN_VAULT_PATH") or "").strip()
+        if vault_path is not None:
+            self.vault_path: Path | None = vault_path
+        elif raw_env_vault:
+            self.vault_path = Path(raw_env_vault).expanduser()
+        else:
+            self.vault_path = DEFAULT_OBSIDIAN_VAULT
         self.reflections_dir = reflections_dir or REFLECTIONS_DIR
         self.journal_path = self.reflections_dir / "dream_journal.jsonl"
         self.curiosity_state_path = self.reflections_dir / "curiosity_state.json"
@@ -200,7 +208,7 @@ class IdleDreamer:
         self, max_notes: int = 2, max_chars_per_note: int = 1200
     ) -> list[dict[str, Any]]:
         """Descobre notas novas ou modificadas no Obsidian que a Aigis ainda não explorou."""
-        if not self.vault_path.exists():
+        if not self.vault_path or not self.vault_path.exists():
             return []
 
         seen = self._load_curiosity_state()

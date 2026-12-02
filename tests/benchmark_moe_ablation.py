@@ -6,10 +6,10 @@ Permite baixar (sob comando explícito `--download`) um modelo Mixture-of-Expert
 
 Exemplos:
     # Apenas baixar quantização recomendada (16.48 GiB):
-    /home/nora/micromamba/envs/aigis/bin/python tests/benchmark_moe_ablation.py --download UD-Q4_K_XL --download-only
+    python tests/benchmark_moe_ablation.py --download UD-Q4_K_XL --download-only
 
     # Executar varredura MoE completa (all, 44, 40) e comparar contra Qwen2.5-7B:
-    /home/nora/micromamba/envs/aigis/bin/python tests/benchmark_moe_ablation.py --sweep all,44,40 --warm-runs 3
+    python tests/benchmark_moe_ablation.py --sweep all,44,40 --warm-runs 3
 """
 
 from __future__ import annotations

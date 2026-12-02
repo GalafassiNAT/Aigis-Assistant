@@ -21,7 +21,9 @@ from typing import Any
 import psutil
 from loguru import logger
 
-DEFAULT_PROJECTS_DIR = Path(os.getenv("PROJECTS_PATH", "/home/nora/Projects"))
+DEFAULT_PROJECTS_DIR = Path(
+    os.getenv("PROJECTS_PATH") or str(Path.home() / "Projects")
+).expanduser()
 
 _STACK_MARKERS: tuple[str, ...] = (
     "pyproject.toml",
@@ -392,7 +394,7 @@ class SystemAtlas:
         }
 
     def build_projects_atlas(self, projects_root: Path | None = None) -> dict[str, Any]:
-        """Mapeia projetos em `/home/nora/Projects` com status Git e marcadores de stack."""
+        """Mapeia projetos em `PROJECTS_PATH` (padrão `~/Projects`) com status Git e marcadores de stack."""
         t0 = time.perf_counter()
         root = (projects_root or DEFAULT_PROJECTS_DIR).expanduser()
         if not root.exists():

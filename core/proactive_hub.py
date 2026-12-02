@@ -14,17 +14,16 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from dotenv import load_dotenv
 from loguru import logger
 
 from core.bus import CH_PROACTIVE_ALERTS, EventBus
 from memory.storage import MemoryStorage
 
-VAULT_DIR = Path(
-    os.getenv(
-        "OBSIDIAN_VAULT_PATH",
-        "/home/nora/Obsidian Vaults/Vault-Obisidian",
-    )
-)
+load_dotenv()
+
+_raw_vault = (os.getenv("OBSIDIAN_VAULT_PATH") or "").strip()
+VAULT_DIR: Path | None = Path(_raw_vault).expanduser() if _raw_vault else None
 
 
 NOTIFIED_EMAILS_FILE = Path("data/notified_emails.json")
@@ -58,7 +57,7 @@ AUTOMATED_SENDER_PATTERNS = [
 
 
 class ProactiveLifeHub:
-    def __init__(self, vault_path: Path = VAULT_DIR, storage: MemoryStorage | None = None):
+    def __init__(self, vault_path: Path | None = VAULT_DIR, storage: MemoryStorage | None = None):
         self.vault_path = vault_path
         self.bus = EventBus.get_instance()
         self.storage = storage or MemoryStorage()
@@ -88,7 +87,7 @@ class ProactiveLifeHub:
     def scan_obsidian_tasks_and_exams(self) -> list[dict[str, Any]]:
         """Extrai tarefas pendentes e provas do Kanban e notas do Vault."""
         items: list[dict[str, Any]] = []
-        if not self.vault_path.exists():
+        if not self.vault_path or not self.vault_path.exists():
             return items
 
         # A) Atividades e Provas.md (Kanban)

@@ -21,9 +21,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = ROOT / "data" / "obsidian_config.json"
-DEFAULT_VAULT_PATH = "/home/nora/Obsidian Vaults/Vault-Obisidian"
+DEFAULT_VAULT_PATH = ""
 
 DEFAULT_OBSIDIAN_CONFIG: dict[str, Any] = {
     "vault_path": DEFAULT_VAULT_PATH,
@@ -58,15 +62,19 @@ def load_obsidian_config(config_path: Path | None = None) -> dict[str, Any]:
         except Exception:
             pass
     else:
+        env_vault = (os.getenv("OBSIDIAN_VAULT_PATH") or "").strip()
+        if env_vault:
+            cfg["vault_path"] = env_vault
         try:
             cfg_path.parent.mkdir(parents=True, exist_ok=True)
             cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception:
             pass
 
-    env_vault = (os.getenv("OBSIDIAN_VAULT_PATH") or "").strip()
-    if env_vault:
-        cfg["vault_path"] = env_vault
+    if not str(cfg.get("vault_path") or "").strip():
+        env_vault = (os.getenv("OBSIDIAN_VAULT_PATH") or "").strip()
+        if env_vault:
+            cfg["vault_path"] = env_vault
     return cfg
 
 
@@ -97,7 +105,9 @@ class ObsidianGraphIndex:
     ) -> None:
         self.config_path = config_path
         self.config = load_obsidian_config(config_path)
-        self.vault_path = Path(vault_path or self.config["vault_path"]).expanduser()
+        raw_vault = vault_path if vault_path is not None else (self.config.get("vault_path") or "")
+        raw_vault_str = str(raw_vault).strip()
+        self.vault_path: Path | None = Path(raw_vault_str).expanduser() if raw_vault_str else None
         self.daily_notes_rel_path = str(self.config.get("daily_notes_rel_path") or "Daily Notes")
         self.daily_notes_regex = re.compile(
             str(self.config.get("daily_notes_regex") or DEFAULT_OBSIDIAN_CONFIG["daily_notes_regex"])
@@ -119,9 +129,12 @@ class ObsidianGraphIndex:
         return cls._instance
 
     def _is_excluded(self, md_path: Path) -> bool:
-        try:
-            rel_parts = md_path.relative_to(self.vault_path).parts
-        except ValueError:
+        if self.vault_path is not None:
+            try:
+                rel_parts = md_path.relative_to(self.vault_path).parts
+            except ValueError:
+                rel_parts = md_path.parts
+        else:
             rel_parts = md_path.parts
         lowered_parts = [p.lower() for p in rel_parts]
         lowered_rel = "/".join(lowered_parts)
@@ -161,7 +174,7 @@ class ObsidianGraphIndex:
         self.forward_links.clear()
         self.backlinks.clear()
 
-        if not self.vault_path.exists():
+        if self.vault_path is None or not self.vault_path.exists():
             return {"notes": 0, "edges": 0, "daily_notes": 0}
 
         daily_count = 0
@@ -230,7 +243,7 @@ class ObsidianGraphIndex:
         return {"notes": len(self.nodes_by_rel), "edges": edge_count, "daily_notes": daily_count}
 
     def _ensure_indexed(self) -> None:
-        if not self.nodes_by_rel and self.vault_path.exists():
+        if not self.nodes_by_rel and self.vault_path is not None and self.vault_path.exists():
             self.build_index()
 
     def _resolve_note_rel(self, note_query: str) -> str | None:
@@ -414,6 +427,8 @@ class ObsidianGraphIndex:
         source_notes: list[str] | None = None,
     ) -> Path:
         """Grava nota organizada pela Aigis estritamente confinada em `{vault}/{aigis_brain_rel_path}`."""
+        if self.vault_path is None:
+            raise ValueError("OBSIDIAN_VAULT_PATH não configurado em .env ou data/obsidian_config.json.")
         brain_dir = (self.vault_path / self.aigis_brain_rel_path).resolve()
         brain_dir.mkdir(parents=True, exist_ok=True)
 

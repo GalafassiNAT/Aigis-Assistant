@@ -1163,7 +1163,7 @@ EXECUTE_COMMAND_SCHEMA = {
             "properties": {
                 "command": {
                     "type": "string",
-                    "description": "Comando exato a ser executado no terminal (ex: 'touch /home/nora/Desktop/teste.txt' ou 'rm -f ...').",
+                    "description": "Comando exato a ser executado no terminal (ex: 'touch ~/Desktop/teste.txt' ou 'rm -f ...').",
                 }
             },
             "required": ["command"],
@@ -1253,7 +1253,7 @@ CREATE_FILE_SCHEMA = {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Caminho absoluto do arquivo a ser criado (ex: '/home/nora/Desktop/teste.txt').",
+                    "description": "Caminho absoluto do arquivo a ser criado (ex: '~/Desktop/teste.txt').",
                 },
                 "content": {
                     "type": "string",
@@ -1275,7 +1275,7 @@ DELETE_FILE_SCHEMA = {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Caminho absoluto do arquivo a ser removido (ex: '/home/nora/Desktop/teste.txt').",
+                    "description": "Caminho absoluto do arquivo a ser removido (ex: '~/Desktop/teste.txt').",
                 }
             },
             "required": ["path"],

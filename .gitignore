@@ -22,6 +22,7 @@ mambafs*
 
 # Modelos Pesados & Pesos Neurais (Downloads locais)
 models/
+models_preset.ini
 tools/CosyVoice/
 training/f5_ptbr/
 .mcp.json

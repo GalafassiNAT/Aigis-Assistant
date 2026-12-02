@@ -1,0 +1,55 @@
+version = 1
+
+; Template de presets para o llama-server Router Mode.
+; Copie para `models_preset.ini` (`cp models_preset.ini.example models_preset.ini`)
+; e ajuste os caminhos ou `n-cpu-moe` para a VRAM/RAM do seu hardware.
+; Uso: LLAMA_PROFILE=router ./start_brain.sh
+
+[*]
+c = 8192
+ngl = 99
+np = 1
+t = 8
+fa = on
+cache-reuse = 256
+b = 2048
+ub = 512
+slot-save-path = ./data/kv_cache
+
+; Perfil Rapido (Padrao — compativel com LLAMA_MODEL_ALIAS=qwen-coder)
+; @role: fast
+; @kv_cache: true
+[qwen-coder]
+model = ./models/Qwen2.5-7B-Instruct-Q4_K_M.gguf
+ctk = f16
+ctv = f16
+
+; Perfil Profundo (Gemma 4 26B-A4B QAT sem thinking — calibrado para 8 GB VRAM + 32 GB RAM)
+; @role: deep
+; @kv_cache: true
+[aigis-deep]
+model = ./models/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf
+n-cpu-moe = 24
+ctk = q8_0
+ctv = q8_0
+reasoning = off
+reasoning-budget = 0
+
+; Perfil Pensamento Profundo / Consolidacao em Ociosidade (Gemma 4 26B-A4B QAT com thinking ON)
+; @role: think
+; @kv_cache: false
+[aigis-think]
+model = ./models/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf
+n-cpu-moe = 24
+ctk = q8_0
+ctv = q8_0
+reasoning = on
+
+; Perfil Alternativo MoE (Qwen3-30B-A3B-Instruct-2507)
+; @role: moe_alt
+; @kv_cache: false
+[aigis-qwen3-moe]
+model = ./models/Qwen3-30B-A3B-Instruct-2507-UD-Q4_K_XL.gguf
+n-cpu-moe = 36
+ctk = q8_0
+ctv = q8_0

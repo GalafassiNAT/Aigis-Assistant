@@ -1,8 +1,8 @@
-# Inicia o servidor do cérebro local da Aigis (Qwen 2.5 Coder 7B LoRA Finetuned)
+﻿# Inicia o servidor do cérebro local da Aigis (Qwen 2.5 Coder 7B LoRA Finetuned)
 $ErrorActionPreference = "Stop"
 
-$vulkanServer = "C:\Users\Natanael Galafassi\Desktop\Local LLM\llama-b11716-bin-win-vulkan-x64\llama-server.exe"
-$rocmServer   = "C:\Users\Natanael Galafassi\Desktop\Local LLM\llama-b11716-bin-win-rocm-10.0-x64\llama-server.exe"
+$vulkanServer = if ($env:LLAMA_SERVER_BIN) { $env:LLAMA_SERVER_BIN } else { Join-Path $env:USERPROFILE "Local LLM\llama-bin-win-vulkan-x64\llama-server.exe" }
+$rocmServer   = Join-Path $env:USERPROFILE "Local LLM\llama-bin-win-rocm-x64\llama-server.exe"
 $modelFile    = Join-Path $PSScriptRoot "models\aigis-qwen-7b-q4_k_m.gguf"
 
 if (Test-Path $vulkanServer) {
