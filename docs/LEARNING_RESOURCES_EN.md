@@ -83,3 +83,7 @@ This document compiles the foundational **research papers**, **reference books**
    - **Google DeepMind / Jax-ML — How to Scale Your Model (Roofline & Arithmetic Intensity):** arithmetic intensity (FLOPs/byte) across GPU and CPU memory hierarchies ([jax-ml.github.io/scaling-book/roofline](https://jax-ml.github.io/scaling-book/roofline/)).
    - **vLLM / PagedAttention (`arXiv:2309.06180`):** KV Cache fragmentation in VRAM and prefix invalidation cost ([arxiv.org/abs/2309.06180](https://arxiv.org/abs/2309.06180)).
    - **Linux DRM / `amdgpu` Memory Pools (VRAM vs GTT):** why AMD drivers silently spill VRAM into system RAM over PCIe when headroom runs out (monitored via `/sys/class/drm/card*/device/mem_info_gtt_used`).
+8. **Graph Memory, Long-Context Pitfalls & Decoupled Channel Routing:**
+   - **GraphRAG (`arXiv:2404.16130`) & HippoRAG (`arXiv:2405.14831`):** multi-hop graph retrieval and structured synthesis across linked Markdown notes without blowing up the prompt window ([arxiv.org/abs/2404.16130](https://arxiv.org/abs/2404.16130), [arxiv.org/abs/2405.14831](https://arxiv.org/abs/2405.14831)).
+   - **Lost in the Middle (`arXiv:2307.03172`) & MemGPT (`arXiv:2310.08560`):** why naive context stuffing degrades reasoning and why working memory must stay compact (`<= 80` tokens for mood snapshot).
+   - **Enterprise Integration Patterns (Gregor Hohpe):** *Content-Based Router* and *Message Channel* patterns applied in `core/communication_router.py`.

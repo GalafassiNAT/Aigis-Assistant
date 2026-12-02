@@ -23,6 +23,7 @@ import psutil
 from loguru import logger
 
 from core.bus import EventBus
+from core.communication_router import CommunicationRouter, ProactiveIntent
 from core.model_router import ModelRouter
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -286,10 +287,20 @@ class IdleDreamer:
         if not ok:
             return False
 
-        await self.bus.publish_proactive_alert(
-            event_type="idle_curiosity_question",
-            channel="geral",
-            message=cleaned,
+        await self._dispatch_proactive_curiosity(cleaned, cycle_type, notes)
+        return True
+
+    async def _dispatch_proactive_curiosity(
+        self, cleaned: str, cycle_type: str, notes: list[str]
+    ) -> dict[str, Any]:
+        comm_router = CommunicationRouter(bus=self.bus)
+        intent = ProactiveIntent(
+            intent_type="idle_curiosity_question",
+            text=cleaned,
+            modality="auto",
+            topic=cycle_type,
+            urgency="low",
+            fallback_channel="aigis-feed",
             metadata={
                 "source": "idle_reflection",
                 "validated": False,
@@ -297,7 +308,7 @@ class IdleDreamer:
                 "notes_sampled": notes,
             },
         )
-        return True
+        return await comm_router.dispatch(intent)
 
     async def run_boredom_curiosity_cycle(self, force: bool = False) -> dict[str, Any] | None:
         """Ciclo leve de tédio/curiosidade: explora notas inéditas do Obsidian e propõe conexões."""

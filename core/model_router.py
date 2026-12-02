@@ -9,18 +9,24 @@ fluxo normal quando o servidor local está ativo.
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
 from dotenv import load_dotenv
+from loguru import logger
 from openai import AsyncOpenAI
 
 load_dotenv()
 
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_PRESET_FILE = ROOT / "models_preset.ini"
+DEFAULT_KV_CACHE_DIR = ROOT / "data" / "kv_cache"
 DEFAULT_LOCAL_URL = "http://localhost:8080/v1"
 DEFAULT_LOCAL_MODEL = "qwen-coder"
 DEFAULT_GEMINI_OPENAI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
@@ -85,6 +91,69 @@ def _parse_bool_env(name: str, default: bool) -> bool:
     return raw.strip().lower() not in ("0", "false", "no", "off")
 
 
+def load_preset_registry(preset_path: Path) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+    """Lê papéis (`; @role: ...`) e flags (`; @kv_cache: ...`) direto do `models_preset.ini`."""
+    role_to_preset: dict[str, str] = {}
+    preset_meta: dict[str, dict[str, Any]] = {}
+    if not preset_path.exists():
+        return role_to_preset, preset_meta
+
+    current_section: str | None = None
+    saw_key_in_section = False
+    pending_roles: list[str] = []
+    pending_kv_cache: bool | None = None
+
+    for raw_line in preset_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        if line.startswith(";") or line.startswith("#"):
+            comment_body = line.lstrip(";#").strip()
+            if comment_body.lower().startswith("@role:"):
+                roles = [r.strip().lower() for r in comment_body.split(":", 1)[1].split(",") if r.strip()]
+                if current_section and not saw_key_in_section:
+                    for r in roles:
+                        role_to_preset[r] = current_section
+                        if r not in preset_meta[current_section]["roles"]:
+                            preset_meta[current_section]["roles"].append(r)
+                else:
+                    pending_roles.extend(roles)
+            elif comment_body.lower().startswith("@kv_cache:"):
+                kv_val = comment_body.split(":", 1)[1].strip().lower() in ("1", "true", "yes", "on")
+                if current_section and not saw_key_in_section:
+                    preset_meta[current_section]["kv_cache"] = kv_val
+                else:
+                    pending_kv_cache = kv_val
+            continue
+
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip()
+            saw_key_in_section = False
+            if section == "*":
+                current_section = None
+                pending_roles.clear()
+                pending_kv_cache = None
+                continue
+
+            current_section = section
+            meta = preset_meta.setdefault(section, {"roles": [], "kv_cache": False})
+            for r in pending_roles:
+                role_to_preset[r] = section
+                if r not in meta["roles"]:
+                    meta["roles"].append(r)
+            if pending_kv_cache is not None:
+                meta["kv_cache"] = pending_kv_cache
+            pending_roles.clear()
+            pending_kv_cache = None
+            continue
+
+        if "=" in line and current_section is not None:
+            saw_key_in_section = True
+
+    return role_to_preset, preset_meta
+
+
 def _redact_string(text: str) -> str:
     redacted = text
     for pattern, replacement in _SECRET_PATTERNS:
@@ -130,6 +199,9 @@ class ModelRouter:
         self._local_health_ts: float = 0.0
         self._vlm_health_ok: bool | None = None
         self._vlm_health_ts: float = 0.0
+        self._active_local_preset: str | None = None
+        self.role_to_preset: dict[str, str] = {}
+        self.preset_meta: dict[str, dict[str, Any]] = {}
         self.reload_config()
 
     @classmethod
@@ -139,13 +211,34 @@ class ModelRouter:
         return cls._instance
 
     def reload_config(self) -> None:
-        """Recarrega variáveis de ambiente e invalida caches de saúde/clientes."""
+        """Recarrega variáveis de ambiente, registro do `models_preset.ini` e caches."""
         self.local_url = (os.getenv("LLAMA_SERVER_URL") or DEFAULT_LOCAL_URL).strip()
-        self.local_model = (os.getenv("LLAMA_MODEL_ALIAS") or DEFAULT_LOCAL_MODEL).strip()
-        self.local_fast_preset = (os.getenv("LLAMA_FAST_PRESET") or self.local_model).strip()
-        self.local_deep_preset = (os.getenv("LLAMA_DEEP_PRESET") or "aigis-deep").strip()
-        self.local_think_preset = (os.getenv("LLAMA_THINK_PRESET") or "aigis-think").strip()
+        preset_env = (os.getenv("LLAMA_MODELS_PRESET") or "").strip()
+        self.preset_path = Path(preset_env).expanduser() if preset_env else DEFAULT_PRESET_FILE
+        kv_dir_env = (os.getenv("AIGIS_KV_CACHE_DIR") or "").strip()
+        self.kv_cache_dir = Path(kv_dir_env).expanduser() if kv_dir_env else DEFAULT_KV_CACHE_DIR
+
+        self.role_to_preset, self.preset_meta = load_preset_registry(self.preset_path)
+
+        env_alias = (os.getenv("LLAMA_MODEL_ALIAS") or "").strip()
+        self.local_model = env_alias or self.role_to_preset.get("fast") or DEFAULT_LOCAL_MODEL
+        self.local_fast_preset = (
+            (os.getenv("LLAMA_FAST_PRESET") or "").strip()
+            or self.role_to_preset.get("fast")
+            or self.local_model
+        )
+        self.local_deep_preset = (
+            (os.getenv("LLAMA_DEEP_PRESET") or "").strip()
+            or self.role_to_preset.get("deep")
+            or self.local_fast_preset
+        )
+        self.local_think_preset = (
+            (os.getenv("LLAMA_THINK_PRESET") or "").strip()
+            or self.role_to_preset.get("think")
+            or self.local_deep_preset
+        )
         self.router_presets_enabled = _parse_bool_env("LLAMA_ROUTER_PRESETS_ENABLED", True)
+        self._active_local_preset = None
 
         self.local_vlm_url = (os.getenv("LOCAL_VLM_URL") or "").strip()
         self.local_vlm_model = (os.getenv("LOCAL_VLM_MODEL") or "local-vlm").strip()
@@ -324,6 +417,91 @@ class ModelRouter:
                 return fb
 
         raise LocalModelOfflineError()
+
+    def _local_server_root(self) -> str:
+        trimmed = self.local_url.rstrip("/")
+        return trimmed[:-3] if trimmed.endswith("/v1") else trimmed
+
+    @staticmethod
+    def compute_prompt_hash(system_prompt: str) -> str:
+        return hashlib.sha256((system_prompt or "").encode("utf-8")).hexdigest()[:12]
+
+    @staticmethod
+    def kv_slot_filename(preset_id: str, prompt_hash: str) -> str:
+        safe_preset = re.sub(r"[^A-Za-z0-9_.-]+", "_", preset_id)
+        return f"{safe_preset}_{prompt_hash}.bin"
+
+    def is_kv_cache_enabled_for_preset(self, preset_id: str) -> bool:
+        meta = self.preset_meta.get(preset_id)
+        return bool(meta and meta.get("kv_cache"))
+
+    def _prune_kv_cache_files(self, preset_id: str, keep_filename: str, max_files: int = 2) -> None:
+        if not self.kv_cache_dir.exists():
+            return
+        safe_prefix = re.sub(r"[^A-Za-z0-9_.-]+", "_", preset_id) + "_"
+        for old_file in self.kv_cache_dir.glob(f"{safe_prefix}*.bin"):
+            if old_file.name != keep_filename:
+                old_file.unlink(missing_ok=True)
+
+        bins = sorted(
+            self.kv_cache_dir.glob("*.bin"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for stale in bins[max_files:]:
+            if stale.name != keep_filename:
+                stale.unlink(missing_ok=True)
+
+    async def maybe_restore_prefix_kv(self, preset_id: str, system_prompt: str) -> bool:
+        """Restaura Prefix KV Cache do NVMe após troca de preset (fallback silencioso se falhar)."""
+        if not self.is_kv_cache_enabled_for_preset(preset_id):
+            return False
+        if not system_prompt or preset_id == self._active_local_preset:
+            return False
+
+        filename = self.kv_slot_filename(preset_id, self.compute_prompt_hash(system_prompt))
+        slot_file = self.kv_cache_dir / filename
+        if not slot_file.exists():
+            return False
+
+        url = f"{self._local_server_root()}/slots/0?action=restore"
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as hc:
+                resp = await hc.post(url, json={"model": preset_id, "filename": filename})
+            if resp.status_code == 200:
+                self._active_local_preset = preset_id
+                logger.info(f"[KVSlot] Prefix KV restaurado do NVMe: {filename}")
+                return True
+            logger.warning(f"[KVSlot] Falha ao restaurar {filename} (HTTP {resp.status_code}); usando cold prefill.")
+        except Exception as e:
+            logger.warning(f"[KVSlot] Erro ao restaurar {filename}: {e}; fallback para cold prefill.")
+        return False
+
+    async def maybe_save_prefix_kv(self, preset_id: str, system_prompt: str) -> bool:
+        """Salva Prefix KV Cache do slot 0 no NVMe (1x por hash de `system.md`, cap LRU 2 arquivos)."""
+        if not self.is_kv_cache_enabled_for_preset(preset_id) or not system_prompt:
+            self._active_local_preset = preset_id
+            return False
+
+        filename = self.kv_slot_filename(preset_id, self.compute_prompt_hash(system_prompt))
+        slot_file = self.kv_cache_dir / filename
+        self._active_local_preset = preset_id
+        if slot_file.exists():
+            return False
+
+        self.kv_cache_dir.mkdir(parents=True, exist_ok=True)
+        url = f"{self._local_server_root()}/slots/0?action=save"
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as hc:
+                resp = await hc.post(url, json={"model": preset_id, "filename": filename})
+            if resp.status_code == 200:
+                self._prune_kv_cache_files(preset_id, keep_filename=filename, max_files=2)
+                logger.info(f"[KVSlot] Prefix KV salvo em NVMe: {filename}")
+                return True
+            logger.warning(f"[KVSlot] Falha ao salvar {filename} (HTTP {resp.status_code}).")
+        except Exception as e:
+            logger.warning(f"[KVSlot] Erro ao salvar {filename}: {e}")
+        return False
 
     async def get_vision_vlm_client(self) -> tuple[AsyncOpenAI | None, str, bool, str]:
         """Retorna `(client, model, is_fallback, engine_name)` para análise semântica visual."""

@@ -83,3 +83,7 @@ Este documento reúne os principais **artigos científicos seminais (*papers*)**
    - **Google DeepMind / Jax-ML — How to Scale Your Model (Roofline & Arithmetic Intensity):** intensidade aritmética (FLOPs/byte) aplicada a GPUs e CPUs ([jax-ml.github.io/scaling-book/roofline](https://jax-ml.github.io/scaling-book/roofline/)).
    - **vLLM / PagedAttention (`arXiv:2309.06180`):** fragmentação de KV Cache em VRAM e custo de invalidação de prefixo ([arxiv.org/abs/2309.06180](https://arxiv.org/abs/2309.06180)).
    - **Linux DRM / `amdgpu` Memory Pools (VRAM vs GTT):** como o driver AMD faz *spillover* silencioso de VRAM para RAM via PCIe quando a margem acaba (monitorado via `/sys/class/drm/card*/device/mem_info_gtt_used`).
+8. **Memória em Grafo, Contexto Longo & Roteamento Desacoplado de Canais:**
+   - **GraphRAG (`arXiv:2404.16130`) & HippoRAG (`arXiv:2405.14831`):** recuperação multi-salto e síntese estruturada sobre grafos de documentos sem estourar a janela de contexto ([arxiv.org/abs/2404.16130](https://arxiv.org/abs/2404.16130), [arxiv.org/abs/2405.14831](https://arxiv.org/abs/2405.14831)).
+   - **Lost in the Middle (`arXiv:2307.03172`) & MemGPT (`arXiv:2310.08560`):** por que injetar notas inteiras no prompt degrada a atenção e como separar contexto de trabalho compacto de memória recuperada sob demanda.
+   - **Enterprise Integration Patterns (Gregor Hohpe):** padrões *Content-Based Router* e *Message Channel* aplicados ao `core/communication_router.py`.

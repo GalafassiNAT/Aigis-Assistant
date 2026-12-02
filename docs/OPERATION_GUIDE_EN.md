@@ -103,18 +103,23 @@ DATABASE_URL=postgresql://ai_user:ai_password@localhost:5433/ai_assistant
 # Redis Event Bus
 REDIS_URL=redis://localhost:6379/0
 
-# Local LLM (llama-server & Router Mode Presets)
+# Local LLM (llama-server & Router Mode Presets — single source of truth in models_preset.ini via `; @role:` / `; @kv_cache:`)
 LLAMA_SERVER_URL=http://localhost:8080/v1
+LLAMA_MODELS_PRESET=models_preset.ini
 LLAMA_MODEL_ALIAS=qwen-coder
 LLAMA_ROUTER_PRESETS_ENABLED=true
-LLAMA_DEEP_PRESET=aigis-deep
-LLAMA_THINK_PRESET=aigis-think
+AIGIS_KV_CACHE_DIR=data/kv_cache
 
 # Idle Curiosity & Cognitive Dreaming (0% GPU guard)
 IDLE_DREAMER_ENABLED=true
 IDLE_MIN_INACTIVITY_MINUTES=15
 IDLE_BOREDOM_COOLDOWN_SECONDS=10800
 IDLE_DREAM_COOLDOWN_SECONDS=43200
+IDLE_MAX_GTT_USED_MIB=1536
+
+# Obsidian Knowledge Graph & `Aigis Brain` Subdirectory (persisted in data/obsidian_config.json)
+OBSIDIAN_CONFIG_PATH=data/obsidian_config.json
+OBSIDIAN_VAULT_PATH=/home/nora/Obsidian Vaults/Vault-Obisidian
 
 # Dedicated CPU Local VLM (Optional)
 LOCAL_VLM_URL=

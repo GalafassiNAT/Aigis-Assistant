@@ -989,6 +989,49 @@ async def search_codebase(query: str, root: str = "", file_glob: str = "") -> st
     return json.dumps(data, ensure_ascii=False)
 
 
+async def search_obsidian_graph(query: str, limit: int = 5) -> str:
+    """Pesquisa notas no Obsidian Vault sob demanda (0% GPU) respeitando `exclude_paths`."""
+    import asyncio as _asyncio
+
+    from perception.obsidian_graph import ObsidianGraphIndex
+
+    results = await _asyncio.to_thread(
+        ObsidianGraphIndex.get_instance().search_notes, query, limit
+    )
+    return json.dumps({"results": results}, ensure_ascii=False)
+
+
+async def read_obsidian_note_with_links(note_name: str, depth: int = 1) -> str:
+    """Lê uma nota completa do Obsidian e navega pelos `[[wikilinks]]` e backlinks até `depth`."""
+    import asyncio as _asyncio
+
+    from perception.obsidian_graph import ObsidianGraphIndex
+
+    data = await _asyncio.to_thread(
+        ObsidianGraphIndex.get_instance().get_neighborhood, note_name, depth
+    )
+    return json.dumps(data, ensure_ascii=False)
+
+
+async def write_aigis_brain_note(
+    filename: str, title: str, content: str, links: str = ""
+) -> str:
+    """Cria ou atualiza uma nota estruturada no diretório próprio `Aigis Brain` dentro do Obsidian."""
+    import asyncio as _asyncio
+
+    from perception.obsidian_graph import ObsidianGraphIndex
+
+    link_list = [x.strip() for x in links.split(",") if x.strip()] if links else []
+    saved = await _asyncio.to_thread(
+        ObsidianGraphIndex.get_instance().write_aigis_brain_note,
+        filename,
+        title,
+        content,
+        link_list,
+    )
+    return json.dumps({"success": True, "path": str(saved)}, ensure_ascii=False)
+
+
 async def manage_task_ledger(
     action: str,
     title: str = "",
@@ -1535,6 +1578,56 @@ GET_ACTIVITY_REPORT_SCHEMA = {
     },
 }
 
+SEARCH_OBSIDIAN_GRAPH_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "search_obsidian_graph",
+        "description": "Pesquisa notas relevantes no Obsidian Vault sob demanda sem carregar o vault inteiro no contexto.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Termos de busca no vault Obsidian."},
+                "limit": {"type": "integer", "description": "Máximo de notas retornadas (padrão: 5)."},
+            },
+            "required": ["query"],
+        },
+    },
+}
+
+READ_OBSIDIAN_NOTE_WITH_LINKS_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "read_obsidian_note_with_links",
+        "description": "Lê o conteúdo de uma nota do Obsidian e traz sua vizinhança no grafo (`[[wikilinks]]` e backlinks).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "note_name": {"type": "string", "description": "Nome/título da nota ou caminho relativo."},
+                "depth": {"type": "integer", "description": "Profundidade de saltos no grafo (padrão: 1)."},
+            },
+            "required": ["note_name"],
+        },
+    },
+}
+
+WRITE_AIGIS_BRAIN_NOTE_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "write_aigis_brain_note",
+        "description": "Salva ou organiza sínteses no diretório dedicado `Aigis Brain` do Obsidian Vault com `[[wikilinks]]` conectando às notas da usuária.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "filename": {"type": "string", "description": "Nome do arquivo Markdown dentro de Aigis Brain."},
+                "title": {"type": "string", "description": "Título principal da nota."},
+                "content": {"type": "string", "description": "Conteúdo Markdown da nota/síntese."},
+                "links": {"type": "string", "description": "Lista separada por vírgula de notas para conectar via [[wikilinks]] (opcional)."},
+            },
+            "required": ["filename", "title", "content"],
+        },
+    },
+}
+
 AVAILABLE_TOOLS = {
     "list_files": list_files,
     "read_file": read_file,
@@ -1557,6 +1650,9 @@ AVAILABLE_TOOLS = {
     "search_codebase": search_codebase,
     "manage_task_ledger": manage_task_ledger,
     "get_activity_report": get_activity_report,
+    "search_obsidian_graph": search_obsidian_graph,
+    "read_obsidian_note_with_links": read_obsidian_note_with_links,
+    "write_aigis_brain_note": write_aigis_brain_note,
 }
 
 ALL_TOOL_SCHEMAS = [
@@ -1580,4 +1676,7 @@ ALL_TOOL_SCHEMAS = [
     SEARCH_CODEBASE_SCHEMA,
     MANAGE_TASK_LEDGER_SCHEMA,
     GET_ACTIVITY_REPORT_SCHEMA,
+    SEARCH_OBSIDIAN_GRAPH_SCHEMA,
+    READ_OBSIDIAN_NOTE_WITH_LINKS_SCHEMA,
+    WRITE_AIGIS_BRAIN_NOTE_SCHEMA,
 ]

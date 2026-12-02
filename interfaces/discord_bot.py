@@ -157,6 +157,10 @@ async def on_ready():
 
     # 3. Assina eventos do Redis em background para postar status e alertas automáticos
     async def _handle_proactive_event(payload: dict):
+        target_adapter = payload.get("target_adapter")
+        if target_adapter not in (None, "", "discord"):
+            return
+
         ev_type = payload.get("type")
         if ev_type == "status_log":
             await hub.post_status_log(
@@ -183,7 +187,7 @@ async def on_ready():
                 ping_owner=payload.get("ping_owner", False),
             )
 
-        elif ev_type == "initiative_message":
+        elif ev_type in ("initiative_message", "idle_curiosity_question", "proactive_intent"):
             target_channel = payload.get("channel", "aigis-feed")
             content = payload.get("content", "")
             chan = channels.get(target_channel) or channels.get(DEDICATED_CHANNEL_NAME)

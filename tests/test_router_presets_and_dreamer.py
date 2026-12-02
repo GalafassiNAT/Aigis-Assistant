@@ -135,9 +135,10 @@ def test_idle_dreamer_boredom_persists_reflection_and_emits_proactive_question(
     assert saved["notes_sampled"] == ["nota_nova.md"]
 
     fake_bus.publish_proactive_alert.assert_awaited_once()
-    call_kwargs = fake_bus.publish_proactive_alert.call_args.kwargs
-    assert call_kwargs["event_type"] == "idle_curiosity_question"
-    assert call_kwargs["metadata"]["validated"] is False
+    payload = fake_bus.publish_proactive_alert.call_args.args[0]
+    assert payload["type"] == "idle_curiosity_question"
+    assert payload["target_adapter"] == "discord"
+    assert payload["metadata"]["validated"] is False
 
 
 def test_idle_dreamer_blocks_when_user_recently_active_or_gtt_spillover(

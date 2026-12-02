@@ -554,6 +554,17 @@ async def chat(
         estimated_chars=_estimate_chars(payload_messages),
     )
 
+    system_prefix_prompt = (
+        str(payload_messages[0].get("content") or "")
+        if payload_messages and payload_messages[0].get("role") == "system"
+        else ""
+    )
+    if route.provider == "local" and system_prefix_prompt:
+        try:
+            await router.maybe_restore_prefix_kv(route.model, system_prefix_prompt)
+        except Exception:
+            pass
+
     max_prompt_chars = 80000 if route.is_fallback else 18000
     while _estimate_chars(payload_messages) > max_prompt_chars and len(payload_messages) > 2:
         payload_messages.pop(1)
@@ -585,6 +596,11 @@ async def chat(
             yield badge
         async for token in _stream_with_metrics(stream, route):
             yield token
+        if route.provider == "local" and system_prefix_prompt:
+            try:
+                await router.maybe_save_prefix_kv(route.model, system_prefix_prompt)
+            except Exception:
+                pass
         return
 
     # 2. Loop de raciocínio (ReAct) com ferramentas ativas
@@ -690,6 +706,11 @@ async def chat(
             if badge:
                 yield badge
             yield conteudo
+            if route.provider == "local" and system_prefix_prompt:
+                try:
+                    await router.maybe_save_prefix_kv(route.model, system_prefix_prompt)
+                except Exception:
+                    pass
             return
 
         # Executa a ferramenta e loga claramente no console para auditoria
@@ -774,3 +795,8 @@ async def chat(
         yield badge
     async for token in _stream_with_metrics(stream, route):
         yield token
+    if route.provider == "local" and system_prefix_prompt:
+        try:
+            await router.maybe_save_prefix_kv(route.model, system_prefix_prompt)
+        except Exception:
+            pass

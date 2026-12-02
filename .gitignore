@@ -31,6 +31,8 @@ training/f5_ptbr/
 *.mp3
 *.npy
 data/inbox/
+data/kv_cache/
+data/obsidian_config.json
 output/audio/
 temp/
 training/tts_distillation/dataset/

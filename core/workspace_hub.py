@@ -17,6 +17,7 @@ from typing import Any
 from loguru import logger
 
 from core.bus import CH_PROACTIVE_ALERTS, EventBus
+from perception.obsidian_graph import ObsidianGraphIndex
 
 VAULT_DIR = Path(
     os.getenv(
@@ -84,41 +85,24 @@ class WorkspaceHub:
     # =========================================================================
 
     def scan_latest_daily_notes(self) -> dict[str, Any] | None:
-        """Lê a nota diária mais recente para capturar foco, humor e metas."""
-        daily_dir = self.vault_path / "Daily Notes"
-        if not daily_dir.exists():
-            return None
-
-        notes = sorted(daily_dir.glob("*.md"))
-        if not notes:
-            return None
-
-        latest = notes[-1]
+        """Lê a nota diária mais recente via `ObsidianGraphIndex` (caminho/regex configuráveis)."""
         try:
-            content = latest.read_text(encoding="utf-8")
-            
-            # Extrai Frontmatter básico
-            humor_m = re.search(r"humor:\s*(.*)", content)
-            energia_m = re.search(r"energia:\s*(.*)", content)
-            
-            # Extrai Foco
-            foco_m = re.search(r"## 🎯 Foco de Hoje[^\n]*\n(.*?)(?=\n##|\Z)", content, re.DOTALL)
-            foco = foco_m.group(1).strip() if foco_m else ""
-            
-            # Extrai TCC / Projetos
-            tcc_m = re.search(r"## 🦅 Log TCC[^\n]*\n(.*?)(?=\n##|\Z)", content, re.DOTALL)
-            tcc = tcc_m.group(1).strip() if tcc_m else ""
-
+            graph = ObsidianGraphIndex(vault_path=self.vault_path)
+            window = graph.get_daily_notes_window(days=7)
+            daily = window.get("daily") or []
+            if not daily:
+                return None
+            latest = daily[-1]
             return {
-                "file": latest.name,
-                "date": latest.stem.split()[0],
-                "humor": humor_m.group(1).strip() if humor_m else "",
-                "energia": energia_m.group(1).strip() if energia_m else "",
-                "foco": foco,
-                "log_tcc": tcc,
+                "file": latest["file"],
+                "date": latest["date"],
+                "humor": latest["humor"],
+                "energia": latest["energia"],
+                "foco": latest["foco"],
+                "log_tcc": latest["log_tcc"],
             }
         except Exception as e:
-            logger.warning(f"[WorkspaceHub] Erro ao ler Daily Note {latest.name}: {e}")
+            logger.warning(f"[WorkspaceHub] Erro ao ler Daily Notes via grafo: {e}")
             return None
 
     # =========================================================================
