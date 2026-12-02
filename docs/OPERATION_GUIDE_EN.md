@@ -56,16 +56,16 @@ In a dedicated terminal, launch `llama-server` pointing to the Qwen2.5 model (de
 ```
 To measure live TTFT and token generation speed (`tok/s`) and record to `docs/benchmarks/`:
 ```bash
-/home/nora/micromamba/envs/aigis/bin/python tests/benchmark_llm_speed.py
+python tests/benchmark_llm_speed.py
 # Or Phase 2 Hybrid CPU-MoE ablation sweep (with optional --reasoning off --reasoning-budget 0):
-# /home/nora/micromamba/envs/aigis/bin/python tests/benchmark_moe_ablation.py --model models/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf --sweep 20 --warm-runs 3 --include-short --reasoning off --reasoning-budget 0
+# python tests/benchmark_moe_ablation.py --model models/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf --sweep 20 --warm-runs 3 --include-short --reasoning off --reasoning-budget 0
 ```
 
 ### Step 4: Launch Aigis Interfaces
 
 - **To start the Standalone Always-On Core Daemon (Hyprland IPC Watcher, Project Atlas & Proactivity — 0% GPU / <100 MB RAM):**
   ```bash
-  /home/nora/micromamba/envs/aigis/bin/python interfaces/daemon.py
+  python interfaces/daemon.py
   ```
   *(Coordinates via Redis lease `daemon:core_owner` with the Discord Bot to avoid duplicate loops and keeps tracking activities even while `llama-server` is stopped).*
 - **To start the Discord Bot (Channel Hub, Screenshot OCR & Fallback):**
@@ -119,7 +119,7 @@ IDLE_MAX_GTT_USED_MIB=1536
 
 # Obsidian Knowledge Graph & `Aigis Brain` Subdirectory (persisted in data/obsidian_config.json)
 OBSIDIAN_CONFIG_PATH=data/obsidian_config.json
-OBSIDIAN_VAULT_PATH=/home/nora/Obsidian Vaults/Vault-Obisidian
+OBSIDIAN_VAULT_PATH=/path/to/your/Obsidian-Vault
 
 # Dedicated CPU Local VLM (Optional)
 LOCAL_VLM_URL=
@@ -144,24 +144,24 @@ DISCORD_OWNER_ID=your_discord_user_id
 # Activity Perception (Optional)
 AIGIS_WINDOW_PROVIDER=auto   # auto | hyprland | sway | x11 | windows | none
 AIGIS_ACTIVITY_RULES_PATH=config/activity_rules.json
-PROJECTS_PATH=/home/nora/Projects
+PROJECTS_PATH=/path/to/your/projects
 ```
 
 ---
 
 ## 4. Code Standards, Linting & Tests
 
-The repository enforces strict formatting via **Ruff** defined in `pyproject.toml` and tests via `pytest`. Before committing changes:
+The repository enforces strict formatting via **Ruff** defined in `pyproject.toml` and tests via `pytest`. Before committing changes (with the `aigis` environment activated):
 
 ```bash
 # Install CPU OCR dependency if needed
 pip install rapidocr-onnxruntime
 
-# Run Vision, Router, SystemAtlas, ActivityWatcher, TemporalStateLedger, and Redis Streams tests
-/home/nora/micromamba/envs/aigis/bin/python -m pytest tests/test_vision_and_router.py tests/test_temporal_and_atlas.py tests/test_messaging_and_providers.py -v
+# Run Vision, Router, SystemAtlas, ActivityWatcher, Communication, Obsidian Graph, and Redis Streams tests
+python -m pytest tests/test_vision_and_router.py tests/test_temporal_and_atlas.py tests/test_messaging_and_providers.py tests/test_router_presets_and_dreamer.py tests/test_modular_router_comm_and_obsidian.py -v
 
 # Phase 1 benchmark (fd/rg/psutil/TemporalStateLedger latencies and 0-VRAM check)
-/home/nora/micromamba/envs/aigis/bin/python tests/benchmark_system_awareness.py
+python tests/benchmark_system_awareness.py
 
 # Lint check rules and import sorting
 python -m ruff check core interfaces memory perception tools

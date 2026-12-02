@@ -56,16 +56,16 @@ Em um terminal dedicado, inicie o `llama-server` apontando para o modelo Qwen2.5
 ```
 Para aferir TTFT e vazão real (`tok/s`) do servidor ativo (gravando no registro acadêmico em `docs/benchmarks/`):
 ```bash
-/home/nora/micromamba/envs/aigis/bin/python tests/benchmark_llm_speed.py
+python tests/benchmark_llm_speed.py
 # Ou ablação Fase 2 (MoE Híbrido CPU+GPU, com opção --reasoning off --reasoning-budget 0):
-# /home/nora/micromamba/envs/aigis/bin/python tests/benchmark_moe_ablation.py --model models/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf --sweep 20 --warm-runs 3 --include-short --reasoning off --reasoning-budget 0
+# python tests/benchmark_moe_ablation.py --model models/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf --sweep 20 --warm-runs 3 --include-short --reasoning off --reasoning-budget 0
 ```
 
 ### Passo 4: Iniciar as Interfaces da Aigis
 
 - **Para iniciar o Core Daemon Always-On (Vigilância Hyprland IPC, Atlas de Projetos & Proatividade — 0% GPU / <100 MB RAM):**
   ```bash
-  /home/nora/micromamba/envs/aigis/bin/python interfaces/daemon.py
+  python interfaces/daemon.py
   ```
   *(Coordena-se via lease Redis `daemon:core_owner` com o bot do Discord para evitar duplicação e continua monitorando atividades mesmo quando o `llama-server` está desligado).*
 - **Para iniciar o Bot do Discord (Hub de Canais, OCR de Prints & Fallback):**
@@ -119,7 +119,7 @@ IDLE_MAX_GTT_USED_MIB=1536
 
 # Grafo do Obsidian & Diretório Próprio `Aigis Brain` (configuração persistida em data/obsidian_config.json)
 OBSIDIAN_CONFIG_PATH=data/obsidian_config.json
-OBSIDIAN_VAULT_PATH=/home/nora/Obsidian Vaults/Vault-Obisidian
+OBSIDIAN_VAULT_PATH=/caminho/para/seu/Obsidian-Vault
 
 # Córtex Visual / VLM Local em CPU Dedicado (Opcional)
 LOCAL_VLM_URL=
@@ -144,24 +144,24 @@ DISCORD_OWNER_ID=seu_id_de_usuario
 # Percepção de Atividade (Opcional)
 AIGIS_WINDOW_PROVIDER=auto   # auto | hyprland | sway | x11 | windows | none
 AIGIS_ACTIVITY_RULES_PATH=config/activity_rules.json
-PROJECTS_PATH=/home/nora/Projects
+PROJECTS_PATH=/caminho/para/seus/projetos
 ```
 
 ---
 
 ## 4. Padrões de Código, Linting & Testes
 
-O projeto utiliza o **Ruff** com regras estritas configuradas no `pyproject.toml` e testes via `pytest`. Antes de fazer commits ou alterações:
+O projeto utiliza o **Ruff** com regras estritas configuradas no `pyproject.toml` e testes via `pytest`. Antes de fazer commits ou alterações (com o ambiente `aigis` ativado):
 
 ```bash
 # Instalar dependência OCR CPU caso necessário
 pip install rapidocr-onnxruntime
 
-# Testes de Visão, Roteamento, SystemAtlas, ActivityWatcher, TemporalStateLedger e Redis Streams
-/home/nora/micromamba/envs/aigis/bin/python -m pytest tests/test_vision_and_router.py tests/test_temporal_and_atlas.py tests/test_messaging_and_providers.py -v
+# Testes de Visão, Roteamento, SystemAtlas, ActivityWatcher, Comunicação, Obsidian Graph e Redis Streams
+python -m pytest tests/test_vision_and_router.py tests/test_temporal_and_atlas.py tests/test_messaging_and_providers.py tests/test_router_presets_and_dreamer.py tests/test_modular_router_comm_and_obsidian.py -v
 
 # Benchmark Fase 1 (latências fd/rg/psutil/TemporalStateLedger e 0-VRAM)
-/home/nora/micromamba/envs/aigis/bin/python tests/benchmark_system_awareness.py
+python tests/benchmark_system_awareness.py
 
 # Checagem de regras e imports
 python -m ruff check core interfaces memory perception tools
