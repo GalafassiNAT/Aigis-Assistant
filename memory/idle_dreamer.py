@@ -26,6 +26,7 @@ from loguru import logger
 from core.bus import EventBus
 from core.communication_router import CommunicationRouter, ProactiveIntent
 from core.model_router import ModelRouter
+from perception.obsidian_graph import ObsidianGraphIndex
 
 load_dotenv()
 
@@ -87,9 +88,11 @@ class IdleDreamer:
         router: ModelRouter | None = None,
         vault_path: Path | None = None,
         reflections_dir: Path | None = None,
+        config_path: Path | None = None,
     ) -> None:
         self.bus = bus or EventBus.get_instance()
         self.router = router or ModelRouter.get_instance()
+        self.config_path = config_path
         raw_env_vault = (os.getenv("OBSIDIAN_VAULT_PATH") or "").strip()
         if vault_path is not None:
             self.vault_path: Path | None = vault_path
@@ -100,6 +103,7 @@ class IdleDreamer:
         self.reflections_dir = reflections_dir or REFLECTIONS_DIR
         self.journal_path = self.reflections_dir / "dream_journal.jsonl"
         self.curiosity_state_path = self.reflections_dir / "curiosity_state.json"
+        self.mood_cache_path = self.reflections_dir / "daily_mood_cache.json"
 
         self.enabled = _env_bool("IDLE_DREAMER_ENABLED", True)
         self.min_inactivity_minutes = int(os.getenv("IDLE_MIN_INACTIVITY_MINUTES") or "15")
@@ -211,18 +215,29 @@ class IdleDreamer:
         if not self.vault_path or not self.vault_path.exists():
             return []
 
+        graph = ObsidianGraphIndex(vault_path=self.vault_path, config_path=self.config_path)
+        brain_prefix = graph.aigis_brain_rel_path.strip("/").lower()
+
         seen = self._load_curiosity_state()
         candidates: list[tuple[int, float, Path]] = []
 
         for md_path in self.vault_path.rglob("*.md"):
             if any(part in _IGNORED_VAULT_PARTS for part in md_path.parts):
                 continue
+            if graph._is_excluded(md_path):
+                continue
             try:
+                rel_obj = md_path.relative_to(self.vault_path)
+                rel = str(rel_obj)
+                rel_norm = rel_obj.as_posix().lower()
+                if brain_prefix and (
+                    rel_norm == brain_prefix or rel_norm.startswith(f"{brain_prefix}/")
+                ):
+                    continue
                 mtime = md_path.stat().st_mtime
-            except OSError:
+            except (OSError, ValueError):
                 continue
 
-            rel = str(md_path.relative_to(self.vault_path))
             prev_mtime = seen.get(rel)
             if prev_mtime is None:
                 # Prioridade 0: nota totalmente inédita para a Aigis
@@ -317,6 +332,119 @@ class IdleDreamer:
             },
         )
         return await comm_router.dispatch(intent)
+
+    def _load_mood_cache(self) -> dict[str, dict[str, Any]]:
+        if not self.mood_cache_path.exists():
+            return {}
+        try:
+            data = json.loads(self.mood_cache_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_mood_cache(self, cache: dict[str, dict[str, Any]], max_entries: int = 30) -> None:
+        self.reflections_dir.mkdir(parents=True, exist_ok=True)
+        pruned_keys = sorted(cache.keys())[-max(1, max_entries) :]
+        pruned = {k: cache[k] for k in pruned_keys}
+        self.mood_cache_path.write_text(
+            json.dumps(pruned, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    async def run_daily_mood_distillation_cycle(
+        self, max_notes: int = 2, force: bool = False
+    ) -> dict[str, Any] | None:
+        """Destila humor/energia/foco das Daily Notes alteradas (cache por `mtime`, via preset `fast`)."""
+        if not self.enabled and not force:
+            return None
+
+        if not force:
+            inactive_ok, inactive_reason = await self.is_user_inactive()
+            if not inactive_ok:
+                logger.debug(f"[IdleDreamer] Pulando destilação diária ({inactive_reason}).")
+                return None
+            gpu_ok, gpu_reason = self.is_gpu_free_for_idle_work()
+            if not gpu_ok:
+                logger.debug(f"[IdleDreamer] Pulando destilação diária ({gpu_reason}).")
+                return None
+
+        graph = ObsidianGraphIndex(
+            vault_path=self.vault_path,
+            config_path=self.config_path,
+            mood_cache_path=self.mood_cache_path,
+        )
+        await graph.discover_daily_schema_once(router=self.router)
+        daily_nodes = sorted(
+            (n for n in graph.nodes_by_rel.values() if n.daily_date),
+            key=lambda n: n.daily_date or "",
+        )
+        if not daily_nodes:
+            return None
+
+        cache = self._load_mood_cache()
+        pending: list[tuple[str, Any, str]] = []
+        for node in daily_nodes[-max(1, max_notes) :]:
+            date_str = node.daily_date or node.stem.split()[0]
+            try:
+                raw_text = node.full_path.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                continue
+            if len(raw_text) < 40:
+                continue
+            prev = cache.get(date_str)
+            if isinstance(prev, dict) and abs(float(prev.get("mtime") or 0) - node.mtime) < 1.0:
+                continue
+            pending.append((date_str, node, raw_text))
+
+        if not pending:
+            return None
+
+        if not await self.router.is_local_llm_available():
+            logger.debug("[IdleDreamer] LLM local offline; pulando destilação diária.")
+            return None
+
+        route = self.router.get_local_route(task_type="fast")
+        distilled_dates: list[str] = []
+        for date_str, node, raw_text in pending:
+            prompt = (
+                "Você está resumindo o estado do dia a partir de uma Daily Note do Obsidian.\n"
+                "Extraia de forma objetiva e curta (sem inventar fatos) humor, energia, foco "
+                "e um resumo de até 140 caracteres em português.\n"
+                "Responda ESTRITAMENTE em JSON válido com as chaves:\n"
+                '{"mood": "...", "energy": "...", "focus": "...", "summary": "..."}\n\n'
+                f"Data: {date_str}\n"
+                f"Conteúdo:\n{raw_text[:2000]}"
+            )
+            resp = await route.client.chat.completions.create(
+                model=route.model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.2,
+                max_tokens=150,
+            )
+            raw_content = resp.choices[0].message.content or ""
+            parsed = _extract_json_block(raw_content)
+            summary = str(parsed.get("summary") or "").strip()[:200]
+            cache[date_str] = {
+                "mtime": node.mtime,
+                "mood": str(parsed.get("mood") or "").strip()[:80],
+                "energy": str(parsed.get("energy") or "").strip()[:40],
+                "focus": str(parsed.get("focus") or "").strip()[:120],
+                "summary": summary,
+                "model": route.model,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            distilled_dates.append(date_str)
+
+        if distilled_dates:
+            self._save_mood_cache(cache, max_entries=30)
+            logger.info(
+                f"[IdleDreamer] Destilação diária salva para {distilled_dates} ({route.model})."
+            )
+        return {
+            "distilled_dates": distilled_dates,
+            "model": route.model,
+            "cache_path": str(self.mood_cache_path),
+        }
 
     async def run_boredom_curiosity_cycle(self, force: bool = False) -> dict[str, Any] | None:
         """Ciclo leve de tédio/curiosidade: explora notas inéditas do Obsidian e propõe conexões."""

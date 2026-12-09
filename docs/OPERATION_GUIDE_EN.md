@@ -178,7 +178,7 @@ python -m ruff format core interfaces memory perception tools
 
 Aigis continuously extracts training data and evolves its emotional state through organic usage:
 - **Dynamic Persona State (`data/persona_state.json`):** Tracks mood, affinity score, and learned insider vocabulary.
-- **Optional Daily Note Template (`docs/templates/daily_note_example.md`):** Recommended Obsidian Daily Note starter (Aigis also adapts to any custom Markdown template via one-shot closed-set discovery in `ObsidianGraphIndex.discover_daily_schema_once`).
+- **Optional Daily Note Template (`docs/templates/daily_note_example.md`):** Recommended Obsidian Daily Note starter (Aigis also adapts to any custom Markdown template via one-shot closed-set discovery in `ObsidianGraphIndex.discover_daily_schema_once` and distills free-form prose notes into `data/reflections/daily_mood_cache.json` cached by `mtime`).
 - **SFT Dataset (`data/training/aigis_sft.jsonl`):** Multi-turn conversational sessions automatically captured for Supervised Fine-Tuning.
 - **DPO Dataset (`data/training/aigis_dpo.jsonl`):** Preference pairs (`chosen`/`rejected`) captured whenever the user corrects or critiques an assistant turn.
 - For fine-tuning execution details, refer to the [LoRA Fine-Tuning Plan](LORA_FINETUNING_PLAN_EN.md).

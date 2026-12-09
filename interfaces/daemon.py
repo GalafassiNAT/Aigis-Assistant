@@ -115,6 +115,7 @@ class AigisCoreDaemon:
             if self._stop_event.is_set():
                 break
             try:
+                await self.idle_dreamer.run_daily_mood_distillation_cycle()
                 await self.idle_dreamer.run_boredom_curiosity_cycle()
                 await self.idle_dreamer.run_dream_self_eval_cycle()
             except Exception as e:
@@ -145,6 +146,10 @@ class AigisCoreDaemon:
             await self.workspace_hub.update_workspace_state()
         elif job_type == "cognitive_reflection":
             await process_timeline_batch()
+        elif job_type == "idle_daily_mood":
+            await self.idle_dreamer.run_daily_mood_distillation_cycle(
+                force=bool(payload.get("force", False))
+            )
         elif job_type == "idle_curiosity":
             await self.idle_dreamer.run_boredom_curiosity_cycle(force=bool(payload.get("force", False)))
         elif job_type == "idle_dream":

@@ -160,7 +160,124 @@ def test_idle_dreamer_blocks_when_user_recently_active_or_gtt_spillover(
     assert ok_inactive is False
     assert reason_inactive.startswith("user_recently_active:")
 
+    monkeypatch.setattr("memory.idle_dreamer.psutil.process_iter", lambda attrs=None: [])
     monkeypatch.setattr(IdleDreamer, "_read_amd_gtt_used_mib", classmethod(lambda cls: 2400.0))
     ok_gpu, reason_gpu = dreamer.is_gpu_free_for_idle_work()
     assert ok_gpu is False
     assert reason_gpu.startswith("gtt_spillover:")
+
+
+def test_idle_dreamer_daily_mood_distillation_caches_by_mtime_and_feeds_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from perception.obsidian_graph import ObsidianGraphIndex
+
+    vault = tmp_path / "vault"
+    daily = vault / "Daily Notes"
+    daily.mkdir(parents=True)
+    reflections = tmp_path / "reflections"
+    cfg_path = tmp_path / "obsidian_config.json"
+    cfg_path.write_text(json.dumps({"vault_path": str(vault)}), encoding="utf-8")
+
+    (daily / "2026-12-08 (Tuesday).md").write_text(
+        "Hoje acordei cansada depois de depurar shaders no RADV, mas fechei os testes do barramento e fiquei bem animada.",
+        encoding="utf-8",
+    )
+
+    fake_bus = SimpleNamespace(get_state=AsyncMock(return_value=None))
+    mock_create = AsyncMock(
+        return_value=SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content=json.dumps(
+                            {
+                                "mood": "cansada mas satisfeita",
+                                "energy": "média",
+                                "focus": "testes do barramento e RADV",
+                                "summary": "Cansada pelo debug RADV, mas animada por fechar os testes.",
+                            }
+                        )
+                    )
+                )
+            ]
+        )
+    )
+    requested_task_types: list[str] = []
+
+    def _get_local_route(task_type: str = "fast"):
+        requested_task_types.append(task_type)
+        return SimpleNamespace(
+            client=SimpleNamespace(
+                chat=SimpleNamespace(completions=SimpleNamespace(create=mock_create))
+            ),
+            model="qwen-coder",
+        )
+
+    fake_router = SimpleNamespace(
+        is_local_llm_available=AsyncMock(return_value=True),
+        get_local_route=_get_local_route,
+    )
+
+    dreamer = IdleDreamer(
+        bus=fake_bus,  # type: ignore[arg-type]
+        router=fake_router,  # type: ignore[arg-type]
+        vault_path=vault,
+        reflections_dir=reflections,
+        config_path=cfg_path,
+    )
+    monkeypatch.setattr(dreamer, "is_gpu_free_for_idle_work", lambda: (True, "gpu_free"))
+
+    res1 = asyncio.run(dreamer.run_daily_mood_distillation_cycle())
+    assert res1 is not None
+    assert res1["distilled_dates"] == ["2026-12-08"]
+    assert res1["model"] == "qwen-coder"
+    assert requested_task_types == ["fast"]
+    assert mock_create.await_count == 1
+    assert dreamer.mood_cache_path.exists()
+
+    # Segunda execução com mtime inalterado não deve chamar o LLM novamente
+    res2 = asyncio.run(dreamer.run_daily_mood_distillation_cycle())
+    assert res2 is None
+    assert mock_create.await_count == 1
+
+    # Leitura síncrona via ObsidianGraphIndex usa o cache destilado em <1ms com 0% GPU
+    graph = ObsidianGraphIndex(
+        vault_path=vault, config_path=cfg_path, mood_cache_path=dreamer.mood_cache_path
+    )
+    snapshot = graph.compile_mood_snapshot(max_chars=320)
+    assert "cansada mas satisfeita" in snapshot
+    assert "energia=média" in snapshot
+    assert "testes do barramento" in snapshot
+
+
+def test_idle_dreamer_curiosity_skips_secrets_and_aigis_brain(tmp_path: Path) -> None:
+    vault = tmp_path / "vault"
+    secrets = vault / "secrets"
+    brain = vault / "Aigis Brain"
+    secrets.mkdir(parents=True)
+    brain.mkdir(parents=True)
+    cfg_path = tmp_path / "obsidian_config.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "vault_path": str(vault),
+                "aigis_brain_rel_path": "Aigis Brain",
+                "exclude_paths": [".obsidian", "secrets", ".env"],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    (secrets / "api_keys.md").write_text("SECRET_KEY=abc1234567890" * 4, encoding="utf-8")
+    (brain / "reflexao_propria.md").write_text("# Aigis Brain\nMinha própria síntese anterior para não causar eco." * 2, encoding="utf-8")
+    (vault / "estudo_normal.md").write_text("# Sistemas Distribuídos\nNotas de leitura sobre Raft e Paxos." * 2, encoding="utf-8")
+
+    dreamer = IdleDreamer(
+        vault_path=vault,
+        reflections_dir=tmp_path / "reflections",
+        config_path=cfg_path,
+    )
+    sampled = dreamer.scan_obsidian_curiosity(max_notes=5)
+    paths = [item["relative_path"] for item in sampled]
+    assert paths == ["estudo_normal.md"]

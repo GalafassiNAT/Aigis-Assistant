@@ -111,6 +111,7 @@ class ObsidianGraphIndex:
         self,
         vault_path: Path | None = None,
         config_path: Path | None = None,
+        mood_cache_path: Path | None = None,
     ) -> None:
         self.config_path = config_path
         self.config = load_obsidian_config(config_path)
@@ -131,7 +132,12 @@ class ObsidianGraphIndex:
         self.forward_links: dict[str, set[str]] = {}
         self.backlinks: dict[str, set[str]] = {}
         mood_cache_env = (os.getenv("AIGIS_DAILY_MOOD_CACHE") or "").strip()
-        self.mood_cache_path = Path(mood_cache_env) if mood_cache_env else DEFAULT_MOOD_CACHE_PATH
+        if mood_cache_path is not None:
+            self.mood_cache_path = Path(mood_cache_path).expanduser()
+        elif mood_cache_env:
+            self.mood_cache_path = Path(mood_cache_env).expanduser()
+        else:
+            self.mood_cache_path = DEFAULT_MOOD_CACHE_PATH
 
     @staticmethod
     def _extract_markdown_sections(body: str) -> dict[str, str]:
@@ -583,7 +589,11 @@ class ObsidianGraphIndex:
             prose_mood = ""
             cached_entry = mood_cache.get(date_str)
             if isinstance(cached_entry, dict) and abs(float(cached_entry.get("mtime") or 0) - node.mtime) < 1.0:
-                prose_mood = str(cached_entry.get("summary") or "").strip()
+                prose_mood = str(cached_entry.get("mood") or cached_entry.get("summary") or "").strip()
+                if not energia:
+                    energia = str(cached_entry.get("energy") or "").strip()
+                if not foco:
+                    foco = str(cached_entry.get("focus") or "").strip()
             elif not humor and not sections:
                 # Fallback limpo para nota diária em texto corrido puro (sem frontmatter nem seções `##`)
                 prose_mood = " ".join(body.strip().splitlines())[:240]
