@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -79,21 +80,36 @@ def test_system_atlas_live_machine_tree_and_ripgrep():
 
 
 def test_activity_watcher_classification_and_session_threshold():
-    # Classificação determinística sem regras externas
-    assert classify_window("code", "client.py — Aigis-Assistant", custom_rules=[]) == (
+    # Classificação determinística e portável sem hardcodes pessoais
+    assert classify_window(
+        "code",
+        "client.py — Aigis-Assistant",
+        custom_rules=[],
+        known_projects=(("aigis-assistant", "Aigis-Assistant"),),
+    ) == (
         "desenvolvimento",
         "Aigis-Assistant",
         True,
     )
     cat_st, proj_st, prod_st = classify_window(
-        "obsidian", "Sistemas Distribuídos - Resumo", custom_rules=[]
+        "obsidian", "Arquitetura de Sistemas - Resumo", custom_rules=[]
     )
     assert (cat_st, prod_st) == ("estudo", True)
-    assert "Sistemas" in proj_st
+    assert "Obsidian" in proj_st
 
-    assert classify_window("firefox", "Two Sum - LeetCode", custom_rules=[]) == (
+    assert classify_window(
+        "firefox",
+        "Two Sum - Algoritmos",
+        custom_rules=[],
+        habit_keywords=(("algoritmos", "Algoritmos"),),
+    ) == (
         "habito",
-        "LeetCode",
+        "Algoritmos",
+        True,
+    )
+    assert classify_window("firefox", "Deck de Revisão - Anki", custom_rules=[]) == (
+        "habito",
+        "Anki",
         True,
     )
     assert classify_window(
@@ -226,17 +242,37 @@ def test_should_enable_tools_ignores_temporal_state_block():
     assert core_client.should_enable_tools("quanto tempo eu estudei hoje?") is True
 
 
-def test_proactive_focus_drift_and_habit_recognition(monkeypatch: pytest.MonkeyPatch):
+def test_proactive_focus_drift_and_habit_recognition(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
     fake_bus = _FakeBus()
+    habits_file = tmp_path / "habits.json"
+    habits_file.write_text(
+        json.dumps(
+            [
+                {
+                    "id": "pratica_algoritmica",
+                    "name": "Prática Algorítmica",
+                    "keywords": ["algoritmos", "prática"],
+                    "start_hhmm": "21:50",
+                    "end_hhmm": "22:15",
+                    "weekdays_only": False,
+                    "min_minutes": 15,
+                    "channel": "aigis-agenda",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
 
     class _MockStorage:
         async def get_activity_summary(self, days: int = 1, user_id: str = "local:owner"):
             return {
-                "by_project": {"LeetCode": 1200, "Aigis-Assistant": 2400},  # 20 min LeetCode
+                "by_project": {"Algoritmos": 1200, "Aigis-Assistant": 2400},  # 20 min de prática
                 "total_seconds": 3600,
             }
 
-    hub = ProactiveLifeHub(storage=_MockStorage())
+    hub = ProactiveLifeHub(storage=_MockStorage(), habits_path=habits_file)
     hub.bus = fake_bus
 
     now = datetime.now().astimezone()
@@ -267,7 +303,7 @@ def test_proactive_focus_drift_and_habit_recognition(monkeypatch: pytest.MonkeyP
     assert "Estudo Sistemas Distribuídos" in fake_bus.published[0][1]["content"]
     assert asyncio.run(hub.check_focus_drift(drift_threshold_minutes=15)) is False
 
-    # Testa reconhecimento automático de hábito cumprido (>= 15 min no LeetCode às 22h)
+    # Testa reconhecimento automático de hábito configurado dinamicamente (>= 15 min às 22h)
     fake_bus.published.clear()
     fake_now_22h = now.replace(hour=22, minute=5, second=0, microsecond=0)
 
@@ -278,4 +314,4 @@ def test_proactive_focus_drift_and_habit_recognition(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr("core.proactive_hub.datetime", _FakeDatetime)
     asyncio.run(hub.check_autonomous_initiative())
-    assert any("20 min" in p[1]["content"] and "LeetCode" in p[1]["content"] for p in fake_bus.published)
+    assert any("20 min" in p[1]["content"] and "Prática Algorítmica" in p[1]["content"] for p in fake_bus.published)

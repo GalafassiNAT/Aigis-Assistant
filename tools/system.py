@@ -494,8 +494,8 @@ def _get_category_color(title: str, user_color: str | None = None) -> str:
     """
     Retorna o ColorId do Google Calendar (1 a 11) com base no contexto do evento:
     1: Lavanda (#a4bdfc) -> Geral
-    2: Verde Sálvia (#7ae7bf) -> Idiomas / Mandarim / Estudos leves
-    3: Uva / Roxo (#dbadff) -> Aigis / Projetos / Código / LeetCode
+    2: Verde Sálvia (#7ae7bf) -> Idiomas / Leitura / Estudos leves
+    3: Uva / Roxo (#dbadff) -> Projetos / Código / Engenharia
     5: Amarelo Banana (#fbd75b) -> Avisos / Atenção
     6: Laranja Tangerina (#ffb878) -> Faculdade / Aulas / Provas
     10: Verde Basílico (#51b749) -> Lazer / Saúde
@@ -512,11 +512,11 @@ def _get_category_color(title: str, user_color: str | None = None) -> str:
             return str(user_color)
 
     t = title.lower()
-    if any(k in t for k in ("mandarim", "idioma", "chinês", "chines", "leitura", "inglês", "ingles")):
+    if any(k in t for k in ("idioma", "leitura", "língua", "lingua", "curso", "vocabulário", "vocabulario")):
         return "2"  # Verde Sálvia
-    if any(k in t for k in ("leetcode", "código", "codigo", "programação", "programacao", "aigis", "dev", "projeto")):
+    if any(k in t for k in ("código", "codigo", "programação", "programacao", "dev", "projeto", "engenharia")):
         return "3"  # Roxo
-    if any(k in t for k in ("faculdade", "utfpr", "aula", "prova", "trabalho acadêmico", "tcc")):
+    if any(k in t for k in ("faculdade", "universidade", "aula", "prova", "trabalho acadêmico", "tcc")):
         return "6"  # Laranja Tangerina
     if any(k in t for k in ("urgente", "deadline", "entrega", "médico", "dentista")):
         return "11" # Vermelho
@@ -1243,7 +1243,7 @@ REMEMBER_FACTS_SCHEMA = {
                         "properties": {
                             "subject": {
                                 "type": "string",
-                                "description": "Sujeito (ex: 'Natanael', 'Aigis', 'RLOS')",
+                                "description": "Sujeito (ex: 'Usuário', 'Aigis', 'ProjetoX')",
                             },
                             "predicate": {
                                 "type": "string",

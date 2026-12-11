@@ -3,7 +3,7 @@ Hub de Gerenciamento de Canais e Comunicados da Aigis no Discord.
 Responsável por:
 - Assegurar a existência dos canais canônicos dentro da categoria autorizada (ex: 'Botdev').
 - Publicar alertas ricos (Embeds) em #aigis-agenda, #aigis-inbox e #aigis-status.
-- Marcar o dono (@Nora / Natanael) quando houver notificações prioritárias.
+- Marcar o dono (@owner) quando houver notificações prioritárias.
 """
 
 import os
@@ -11,7 +11,7 @@ from typing import Any
 import discord
 from loguru import logger
 
-DISCORD_OWNER_ID = os.getenv("DISCORD_OWNER_ID", "330085110974119939")
+DISCORD_OWNER_ID = os.getenv("DISCORD_OWNER_ID", "")
 
 # Canais canônicos e suas descrições
 CANONICAL_CHANNELS = {

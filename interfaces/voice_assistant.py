@@ -144,8 +144,12 @@ async def main():
 
     # Fala inicial de prontidão
     print("\n[Inicializando Aigis...]")
+    from core.persona import PersonaManager
+
+    honorific = PersonaManager.get_instance().get_honorific()
+    greeting_name = f"Olá, {honorific}." if honorific else "Olá."
     await speak_notification(
-        synth, "Sistemas operacionais. Olá, mestre. Estou te ouvindo pelo microfone."
+        synth, f"Sistemas operacionais. {greeting_name} Estou te ouvindo pelo microfone."
     )
 
     print("\n👉 Pressione Ctrl+C para encerrar o loop de voz.")
@@ -160,7 +164,7 @@ async def main():
             if stop_event.is_set() or not user_speech:
                 continue
 
-            print(f'\n👤 [Natanael via Voz]: "{user_speech}"')
+            print(f'\n👤 [Usuário via Voz]: "{user_speech}"')
 
             sentence_queue: asyncio.Queue[tuple[str, bool] | None] = asyncio.Queue()
             audio_queue: asyncio.Queue[tuple[np.ndarray, int] | None] = asyncio.Queue()
@@ -301,7 +305,11 @@ async def main():
             dt_total_roundtrip = (time.perf_counter() - t_llm_start) * 1000
             resposta_completa = "".join(tokens).strip()
             if not resposta_completa:
-                resposta_completa = "Comando processado com sucesso, mestre."
+                resposta_completa = (
+                    f"Comando processado com sucesso, {honorific}."
+                    if honorific
+                    else "Comando processado com sucesso."
+                )
 
             if t_first_token is not None:
                 print(f"⏱️ [Tempo até Primeiro Token LLM]: {t_first_token:.1f}ms")

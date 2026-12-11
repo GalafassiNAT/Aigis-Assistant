@@ -144,9 +144,11 @@ FALLBACK_PRIVACY_REDACT=true
 DISCORD_BOT_TOKEN=your_token_here
 DISCORD_OWNER_ID=your_discord_user_id
 
-# Activity Perception (Optional)
+# Activity Perception & Optional User Seed
 AIGIS_WINDOW_PROVIDER=auto   # auto | hyprland | sway | x11 | windows | none
-AIGIS_ACTIVITY_RULES_PATH=config/activity_rules.json
+AIGIS_USER_SEED_PATH=data/user_seed.json
+AIGIS_HABITS_PATH=data/habits.json
+AIGIS_ACTIVITY_RULES_PATH=data/activity_rules.json
 PROJECTS_PATH=/path/to/your/projects
 ```
 
@@ -160,8 +162,8 @@ The repository enforces strict formatting via **Ruff** defined in `pyproject.tom
 # Install CPU OCR dependency if needed
 pip install rapidocr-onnxruntime
 
-# Run Vision, Router, SystemAtlas, ActivityWatcher, Communication, Obsidian Graph, and Redis Streams tests
-python -m pytest tests/test_vision_and_router.py tests/test_temporal_and_atlas.py tests/test_messaging_and_providers.py tests/test_router_presets_and_dreamer.py tests/test_modular_router_comm_and_obsidian.py -v
+# Run Vision, Router, SystemAtlas, ActivityWatcher, Communication, Obsidian Graph, Seed, and Redis Streams tests
+python -m pytest tests/test_vision_and_router.py tests/test_temporal_and_atlas.py tests/test_messaging_and_providers.py tests/test_router_presets_and_dreamer.py tests/test_modular_router_comm_and_obsidian.py tests/test_generic_persona_habits_and_seed.py -v
 
 # Phase 1 benchmark (fd/rg/psutil/TemporalStateLedger latencies and 0-VRAM check)
 python tests/benchmark_system_awareness.py
@@ -177,8 +179,9 @@ python -m ruff format core interfaces memory perception tools
 
 ## 5. Continuous Dataset Curation & Living Persona State
 
-Aigis continuously extracts training data and evolves its emotional state through organic usage:
-- **Dynamic Persona State (`data/persona_state.json`):** Tracks mood, affinity score, and learned insider vocabulary.
+Aigis continuously extracts training data and evolves its emotional state through organic usage without requiring hardcoded personal profiles in versioned code:
+- **Optional User Seed & Custom Habits (`config/user_seed.example.json` → `data/user_seed.json`, `data/habits.json`, `data/activity_rules.json`):** All private local configs live under gitignored `data/` paths. When omitted, Aigis boots neutrally, auto-discovers local Git repositories in `PROJECTS_PATH` (`discover_local_projects`), extracts Obsidian vault tags/hubs (`WorkspaceHub`), and learns user identity, projects, and habits organically via conversation and connectors. To optionally preload persona/habits/facts into PostgreSQL: `python -m memory.seed_loader`.
+- **Dynamic Persona State (`data/persona_state.json`):** Created locally at first boot; tracks mood, affinity score, optional honorific, and learned insider vocabulary.
 - **Optional Daily Note Template (`docs/templates/daily_note_example.md`):** Recommended Obsidian Daily Note starter (Aigis also adapts to any custom Markdown template via one-shot closed-set discovery in `ObsidianGraphIndex.discover_daily_schema_once`, distills free-form prose notes into `data/reflections/daily_mood_cache.json` after `IDLE_DAILY_MOOD_HOUR` cached by `mtime`, injects the O(1) TTL snapshot at prompt tail, and exposes on-demand RAG queries via `read_daily_notes_context` across the 24 tools).
 - **SFT Dataset (`data/training/aigis_sft.jsonl`):** Multi-turn conversational sessions automatically captured for Supervised Fine-Tuning.
 - **DPO Dataset (`data/training/aigis_dpo.jsonl`):** Preference pairs (`chosen`/`rejected`) captured whenever the user corrects or critiques an assistant turn.

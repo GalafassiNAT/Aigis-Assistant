@@ -26,19 +26,9 @@ from perception.window_providers import (
     discover_hyprland_socket2,
 )
 
-CONFIG_RULES_PATH = Path(os.getenv("AIGIS_ACTIVITY_RULES_PATH", "config/activity_rules.json"))
+CONFIG_RULES_PATH = Path(os.getenv("AIGIS_ACTIVITY_RULES_PATH", "data/activity_rules.json"))
 
-_KNOWN_PROJECTS: tuple[tuple[str, str], ...] = (
-    ("aigis-assistant", "Aigis-Assistant"),
-    ("aigisos", "AigisOS"),
-    ("aigis", "Aigis-Assistant"),
-    ("rlos", "RLOS"),
-    ("llama.cpp", "llama.cpp"),
-    ("llm-do-zero", "llm-do-zero"),
-    ("device_r_engineer", "device_r_engineer"),
-    ("tavern", "Tavern"),
-    ("nos", "NOS"),
-)
+_DISCOVERED_PROJECTS_CACHE: tuple[tuple[str, str], ...] | None = None
 
 _IDE_CLASSES: frozenset[str] = frozenset(
     {
@@ -65,33 +55,26 @@ _EDU_YT_KEYWORDS: tuple[str, ...] = (
     "tutorial",
     "sistemas",
     "algoritmo",
-    "leetcode",
     "python",
     "rust",
     "linux",
-    "mandarim",
-    "chinese",
     "distribu",
     "compilador",
     "mit ",
     "stanford",
+    "documentário",
+    "palestra",
 )
 
 _HABIT_KEYWORDS: tuple[tuple[str, str], ...] = (
-    ("leetcode", "LeetCode"),
-    ("mandarim", "Mandarim"),
-    ("chinese", "Mandarim"),
-    ("hanzi", "Mandarim"),
     ("anki", "Anki"),
     ("duolingo", "Idiomas"),
 )
 
 _STUDY_KEYWORDS: tuple[tuple[str, str], ...] = (
-    ("sistemas distribu", "Sistemas Distribuídos"),
     ("notebooklm", "NotebookLM"),
     ("gemini notebook", "NotebookLM"),
     ("obsidian", "Obsidian Vault"),
-    ("utfpr", "UTFPR"),
     ("tcc", "TCC"),
     ("arxiv", "Artigos"),
     ("scholar", "Pesquisa Acadêmica"),
@@ -99,6 +82,8 @@ _STUDY_KEYWORDS: tuple[tuple[str, str], ...] = (
     ("aula", "Aulas"),
     ("prova", "Provas"),
     ("zotero", "Pesquisa Acadêmica"),
+    ("estudo", "Estudos"),
+    ("pesquisa", "Pesquisa"),
 )
 
 _LEISURE_KEYWORDS: tuple[tuple[str, str], ...] = (
@@ -109,7 +94,6 @@ _LEISURE_KEYWORDS: tuple[tuple[str, str], ...] = (
     ("steam", "Steam"),
     ("lutris", "Jogos"),
     ("heroic", "Jogos"),
-    ("hytale", "Hytale"),
     ("spotify", "Spotify"),
     ("reddit", "Reddit"),
     ("instagram", "Instagram"),
@@ -127,14 +111,68 @@ _COMM_KEYWORDS: tuple[tuple[str, str], ...] = (
 )
 
 
+def clear_project_cache() -> None:
+    """Limpa o cache em RAM dos repositórios Git descobertos."""
+    global _DISCOVERED_PROJECTS_CACHE
+    _DISCOVERED_PROJECTS_CACHE = None
+
+
+def discover_local_projects(projects_dir: Path | None = None) -> tuple[tuple[str, str], ...]:
+    """Descobre automaticamente repositórios Git em `PROJECTS_PATH` (0% GPU, <10 ms)."""
+    global _DISCOVERED_PROJECTS_CACHE
+    if projects_dir is None and _DISCOVERED_PROJECTS_CACHE is not None:
+        return _DISCOVERED_PROJECTS_CACHE
+
+    raw_dir = (
+        Path(projects_dir)
+        if projects_dir is not None
+        else Path(os.getenv("PROJECTS_PATH") or str(Path.home() / "Projects"))
+    ).expanduser()
+
+    discovered: list[tuple[str, str]] = []
+    if raw_dir.exists() and raw_dir.is_dir():
+        try:
+            for entry in raw_dir.iterdir():
+                if entry.is_dir() and (entry / ".git").exists():
+                    discovered.append((entry.name.lower(), entry.name))
+        except OSError:
+            pass
+
+    discovered.sort(key=lambda item: len(item[0]), reverse=True)
+    result = tuple(discovered)
+    if projects_dir is None:
+        _DISCOVERED_PROJECTS_CACHE = result
+    return result
+
+
+def _load_dynamic_habit_keywords() -> tuple[tuple[str, str], ...]:
+    pairs: list[tuple[str, str]] = list(_HABIT_KEYWORDS)
+    try:
+        from memory.seed_loader import load_tracked_habits
+
+        seen = {kw for kw, _ in pairs}
+        for habit in load_tracked_habits():
+            label = str(habit.get("name") or "").strip()
+            for kw in habit.get("keywords") or []:
+                kw_l = str(kw).strip().lower()
+                if kw_l and kw_l not in seen:
+                    seen.add(kw_l)
+                    pairs.append((kw_l, label or kw_l))
+    except Exception:
+        pass
+    return tuple(pairs)
+
+
 def _load_custom_rules() -> list[dict[str, Any]]:
-    if not CONFIG_RULES_PATH.exists():
+    rules_env = (os.getenv("AIGIS_ACTIVITY_RULES_PATH") or "").strip()
+    rules_path = Path(rules_env) if rules_env else CONFIG_RULES_PATH
+    if not rules_path.exists():
         return []
     try:
-        data = json.loads(CONFIG_RULES_PATH.read_text(encoding="utf-8"))
+        data = json.loads(rules_path.read_text(encoding="utf-8"))
         return data if isinstance(data, list) else []
     except Exception as e:
-        logger.debug(f"[ActivityWatcher] Falha ao carregar {CONFIG_RULES_PATH}: {e}")
+        logger.debug(f"[ActivityWatcher] Falha ao carregar {rules_path}: {e}")
         return []
 
 
@@ -142,6 +180,8 @@ def classify_window(
     app_class: str,
     window_title: str,
     custom_rules: list[dict[str, Any]] | None = None,
+    known_projects: tuple[tuple[str, str], ...] | None = None,
+    habit_keywords: tuple[tuple[str, str], ...] | None = None,
 ) -> tuple[str, str, bool]:
     """Classifica janela ativa em `(category, project, is_productive)`."""
     cls_raw = (app_class or "").strip()
@@ -165,8 +205,9 @@ def classify_window(
                 bool(rule.get("is_productive", True)),
             )
 
-    # 1. Hábitos monitorados (LeetCode, Mandarim, Anki) — prioridade alta em qualquer app/aba
-    for kw, proj_label in _HABIT_KEYWORDS:
+    # 1. Hábitos monitorados (dinâmicos de `habits.json`/`seed` + padrões universais)
+    active_habits = habit_keywords if habit_keywords is not None else _load_dynamic_habit_keywords()
+    for kw, proj_label in active_habits:
         if kw in combined:
             return "habito", proj_label, True
 
@@ -183,9 +224,10 @@ def classify_window(
     if title_l.endswith(".pdf") and any(w in title_l for w in ("cap", "lista", "aula", "slide", "paper")):
         return "estudo", "Leitura PDF", True
 
-    # 4. Projetos conhecidos e IDEs/terminais
+    # 4. Projetos descobertos em `PROJECTS_PATH` e IDEs/terminais
     is_ide_or_term = cls_l in _IDE_CLASSES or any(k in cls_l for k in ("code", "jetbrains", "term"))
-    for slug, proj_name in _KNOWN_PROJECTS:
+    projects_to_match = known_projects if known_projects is not None else discover_local_projects()
+    for slug, proj_name in projects_to_match:
         if re.search(rf"\b{re.escape(slug)}\b", combined):
             if is_ide_or_term or cls_l in ("firefox", "chromium", "google-chrome", "brave-browser"):
                 return "desenvolvimento", proj_name, True

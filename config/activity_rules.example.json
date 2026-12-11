@@ -1,0 +1,16 @@
+[
+  {
+    "match_class": "firefox",
+    "match_title": "anki|spaced repetition",
+    "category": "habito",
+    "project": "Anki",
+    "is_productive": true
+  },
+  {
+    "match_class": "code",
+    "match_title": "meu-projeto",
+    "category": "desenvolvimento",
+    "project": "Meu-Projeto",
+    "is_productive": true
+  }
+]

@@ -1,0 +1,37 @@
+{
+  "owner_name": "Alex",
+  "preferred_nick": "alex_dev",
+  "honorific": "",
+  "hardware_summary": "Desktop Linux local",
+  "active_projects": [
+    "Aigis-Assistant"
+  ],
+  "shared_vocabulary": [
+    "Obsidian",
+    "Vault"
+  ],
+  "relationship_summary": "Companheira técnica e assistente pessoal local.",
+  "initial_habits": [
+    {
+      "id": "leitura_diaria",
+      "name": "Leitura Técnica",
+      "keywords": [
+        "anki",
+        "leitura",
+        "kindle"
+      ],
+      "start_hhmm": "08:00",
+      "end_hhmm": "09:00",
+      "weekdays_only": true,
+      "min_minutes": 15,
+      "channel": "aigis-agenda"
+    }
+  ],
+  "initial_facts": [
+    {
+      "subject": "Alex",
+      "predicate": "desenvolve",
+      "object": "Aigis-Assistant"
+    }
+  ]
+}

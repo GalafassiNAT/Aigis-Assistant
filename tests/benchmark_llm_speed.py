@@ -338,14 +338,14 @@ async def run_benchmark(args: argparse.Namespace) -> int:
 
         if args.short_prompt:
             system_prompt = (
-                "Você é a Aigis, assistente pessoal técnica de Natanael. Responda de forma objetiva em PT-BR."
+                "Você é a Aigis, assistente pessoal técnica do usuário. Responda de forma objetiva em PT-BR."
             )
         else:
             sys_path = ROOT / "prompts" / "system.md"
             system_prompt = (
                 sys_path.read_text(encoding="utf-8")
                 if sys_path.exists()
-                else "Você é a Aigis, assistente pessoal técnica de Natanael."
+                else "Você é a Aigis, assistente pessoal técnica do usuário."
             )
 
         cold = await _run_pass(

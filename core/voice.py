@@ -476,7 +476,7 @@ class VoiceSynthesizer:
             ref_candidates = [
                 (
                     os.path.join(self.project_root, "models", "voice_prompts", "ptbr_clean_studio_ref.wav"),
-                    "bom dia, mestre. todos os sistemas operacionais estão ativos.",
+                    "bom dia. todos os sistemas operacionais estão ativos.",
                 ),
                 (
                     os.path.join(self.project_root, "training", "f5_ptbr", "wavs", "aigis_pt_aigis_0004.wav"),
@@ -505,7 +505,7 @@ class VoiceSynthesizer:
                         self._f5_infer_batch(
                             self.f5_ref_tensor,
                             self.f5_ref_text,
-                            ["olá, mestre."],
+                            ["olá."],
                             self.f5_model,
                             self.f5_vocoder,
                             mel_spec_type="vocos",
@@ -841,7 +841,7 @@ if __name__ == "__main__":
         t0 = time.perf_counter()
         asyncio.run(
             synthesizer.speak(
-                "Sistemas operacionais. Olá, mestre. Hoje é dia 5 de novembro de 2026.",
+                "Sistemas operacionais ativos. Hoje é dia 5 de novembro de 2026.",
                 "teste_rapido.wav",
                 play_audio=False,
             )

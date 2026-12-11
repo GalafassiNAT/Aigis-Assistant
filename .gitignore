@@ -35,6 +35,11 @@ data/inbox/
 data/kv_cache/
 data/obsidian_config.json
 data/reflections/
+data/user_seed.json
+data/habits.json
+data/activity_rules.json
+data/persona_state.json
+data/pronunciation_overrides.json
 output/audio/
 temp/
 training/tts_distillation/dataset/

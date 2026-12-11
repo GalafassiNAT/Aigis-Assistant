@@ -57,10 +57,16 @@ AUTOMATED_SENDER_PATTERNS = [
 
 
 class ProactiveLifeHub:
-    def __init__(self, vault_path: Path | None = VAULT_DIR, storage: MemoryStorage | None = None):
+    def __init__(
+        self,
+        vault_path: Path | None = VAULT_DIR,
+        storage: MemoryStorage | None = None,
+        habits_path: Path | None = None,
+    ):
         self.vault_path = vault_path
         self.bus = EventBus.get_instance()
         self.storage = storage or MemoryStorage()
+        self.habits_path = Path(habits_path) if habits_path is not None else None
 
     def _load_notified_emails(self) -> set[str]:
         if NOTIFIED_EMAILS_FILE.exists():
@@ -487,17 +493,78 @@ class ProactiveLifeHub:
                 total_secs += int(secs or 0)
         return total_secs // 60
 
+    @staticmethod
+    def _format_greeting_prefix() -> str:
+        try:
+            from core.persona import PersonaManager
+
+            hon = PersonaManager.get_instance().get_honorific()
+            if hon:
+                return f"{hon}, "
+        except Exception:
+            pass
+        return ""
+
+    @staticmethod
+    def _parse_hhmm(hhmm: str) -> int | None:
+        parts = str(hhmm or "").strip().split(":")
+        if len(parts) != 2:
+            return None
+        try:
+            hour, minute = int(parts[0]), int(parts[1])
+        except ValueError:
+            return None
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            return None
+        return hour * 60 + minute
+
+    @classmethod
+    def _is_within_window(
+        cls,
+        now: datetime,
+        start_hhmm: str,
+        end_hhmm: str,
+        weekdays_only: bool = False,
+    ) -> bool:
+        if weekdays_only and now.weekday() >= 5:
+            return False
+        start_min = cls._parse_hhmm(start_hhmm)
+        end_min = cls._parse_hhmm(end_hhmm)
+        if start_min is None or end_min is None:
+            return False
+        now_min = now.hour * 60 + now.minute
+        if start_min <= end_min:
+            return start_min <= now_min <= end_min
+        return now_min >= start_min or now_min <= end_min
+
+    @staticmethod
+    def _find_early_morning_event(events: list[dict[str, Any]], before_hour: int = 9) -> dict[str, Any] | None:
+        for ev in events:
+            raw_date = str(ev.get("date") or "")
+            if "T" not in raw_date:
+                continue
+            try:
+                dt = datetime.fromisoformat(raw_date)
+                if dt.hour < before_hour:
+                    return ev
+            except Exception:
+                continue
+        return None
+
     async def check_autonomous_initiative(self):
         """
         Gatilho de iniciativa autônoma e humanizada ancorada na realidade:
-        - Check de sono/saúde nas madrugadas (cita foco ativo quando detectado via Hyprland IPC).
-        - Acompanhamento pós-hábito (reconhece automaticamente se já houve >= 15 min registrados).
+        - Check de sono/saúde nas madrugadas (cita foco ativo e evento matinal real do Google Calendar).
+        - Acompanhamento genérico de hábitos configurados em memória (`data/habits.json` / `user_seed.json`).
         """
         try:
+            from memory.seed_loader import load_tracked_habits
+
             now = datetime.now().astimezone()
             today_str = now.strftime("%Y-%m-%d")
             current_activity = await self.bus.get_state("current_activity")
             activity_summary = await self._safe_activity_summary(days=1)
+            greeting = self._format_greeting_prefix()
 
             # 1. Guardiã do Sono e Saúde (entre 23h30 e 04h00 em dias de semana)
             is_late_night = (now.hour == 23 and now.minute >= 30) or (0 <= now.hour < 4)
@@ -526,17 +593,25 @@ class ProactiveLifeHub:
 
                     if should_warn:
                         events = await self.fetch_google_calendar_events(max_results=3)
-                        has_early_event = any(
-                            "08:00" in str(ev.get("date", "")) or "mandarim" in str(ev.get("title", "")).lower()
-                            for ev in events
-                        )
+                        early_ev = self._find_early_morning_event(events, before_hour=9)
                         ctx_hint = f" (no `{active_label}`)" if active_label else ""
-                        msg = (
-                            f"🌙 Mestre, já passa das 23h30{ctx_hint} e você tem compromisso cedo amanhã (Mandarim às 08h)! "
-                            "Não acha melhor encerrar por hoje e descansar um pouco?"
-                            if has_early_event
-                            else f"🌙 Já passa das 23h30{ctx_hint}! Lembre-se de não virar a noite direto, mestre. O descanso também faz parte do rendimento."
-                        )
+                        if early_ev is not None:
+                            ev_title = str(early_ev.get("title") or "compromisso matinal")
+                            ev_time = ""
+                            try:
+                                ev_time = datetime.fromisoformat(str(early_ev.get("date"))).strftime("%H:%M")
+                            except Exception:
+                                pass
+                            time_suffix = f" às {ev_time}" if ev_time else ""
+                            msg = (
+                                f"🌙 {greeting}já passa das 23h30{ctx_hint} e você tem **{ev_title}**{time_suffix} amanhã! "
+                                "Não acha melhor encerrar por hoje e descansar um pouco?"
+                            )
+                        else:
+                            msg = (
+                                f"🌙 {greeting}já passa das 23h30{ctx_hint}! "
+                                "Lembre-se de não virar a noite direto — o descanso também faz parte do rendimento."
+                            )
                         payload = {
                             "type": "initiative_message",
                             "channel": "aigis-feed",
@@ -547,47 +622,44 @@ class ProactiveLifeHub:
                         await self.bus.set_state(sleep_key, True, expire_seconds=28800)
                         logger.info("[ProactiveHub] Iniciativa autônoma: check de sono/saúde disparado.")
 
-            # 2. Acompanhamento Pós-Hábito (Mandarim às 08h45 - 09h15)
-            if now.weekday() < 5 and (now.hour == 8 and now.minute >= 45 or now.hour == 9 and now.minute <= 15):
-                mandarim_key = f"initiative:mandarim_check_{today_str}"
-                already_asked = await self.bus.get_state(mandarim_key)
-                if not already_asked:
-                    mins = self._logged_minutes_for_habit(activity_summary, ("mandarim", "chinese", "anki"))
-                    msg = (
-                        f"✨ Vi que você já dedicou **{mins} min** aos estudos de Mandarim hoje! Excelente consistência, mestre."
-                        if mins >= 15
-                        else "✨ O horário do estudo de Mandarim das 08:00 encerrou! Conseguiu praticar hoje, mestre, ou quer revisar algo mais tarde?"
-                    )
-                    payload = {
-                        "type": "initiative_message",
-                        "channel": "aigis-agenda",
-                        "content": msg,
-                        "ping_owner": False,
-                    }
-                    await self.bus.publish_proactive_alert(payload)
-                    await self.bus.set_state(mandarim_key, True, expire_seconds=43200)
-                    logger.info("[ProactiveHub] Iniciativa autônoma: follow-up de Mandarim disparado.")
+            # 2. Acompanhamento Genérico de Hábitos (lidos dinamicamente da memória/config)
+            for habit in load_tracked_habits(habits_path=self.habits_path):
+                if not self._is_within_window(
+                    now,
+                    habit["start_hhmm"],
+                    habit["end_hhmm"],
+                    weekdays_only=habit.get("weekdays_only", False),
+                ):
+                    continue
 
-            # 3. Acompanhamento Pós-Hábito (LeetCode às 21h50 - 22h15)
-            if (now.hour == 21 and now.minute >= 50) or (now.hour == 22 and now.minute <= 15):
-                leetcode_key = f"initiative:leetcode_check_{today_str}"
-                already_asked = await self.bus.get_state(leetcode_key)
-                if not already_asked:
-                    mins = self._logged_minutes_for_habit(activity_summary, ("leetcode",))
+                habit_key = f"initiative:habit_{habit['id']}_{today_str}"
+                already_asked = await self.bus.get_state(habit_key)
+                if already_asked:
+                    continue
+
+                mins = self._logged_minutes_for_habit(activity_summary, tuple(habit["keywords"]))
+                min_target = int(habit.get("min_minutes", 15))
+                habit_name = habit["name"]
+                if mins >= min_target:
                     msg = (
-                        f"💡 Vi que você registrou **{mins} min** de prática no LeetCode hoje! Quer salvar alguma anotação do problema resolvido?"
-                        if mins >= 15
-                        else "💡 Fechando o bloco de Exercício LeetCode! Como foi o problema de hoje? Travou em alguma estrutura de dados ou foi tranquilo?"
+                        f"✨ {greeting}vi que você já dedicou **{mins} min** a **{habit_name}** hoje! "
+                        "Excelente consistência."
                     )
-                    payload = {
-                        "type": "initiative_message",
-                        "channel": "aigis-agenda",
-                        "content": msg,
-                        "ping_owner": False,
-                    }
-                    await self.bus.publish_proactive_alert(payload)
-                    await self.bus.set_state(leetcode_key, True, expire_seconds=43200)
-                    logger.info("[ProactiveHub] Iniciativa autônoma: follow-up de LeetCode disparado.")
+                else:
+                    msg = (
+                        f"💡 {greeting}fechando a janela de **{habit_name}** ({habit['start_hhmm']}–{habit['end_hhmm']}). "
+                        "Conseguiu avançar hoje ou quer replanejar para mais tarde?"
+                    )
+
+                payload = {
+                    "type": "initiative_message",
+                    "channel": habit.get("channel") or "aigis-agenda",
+                    "content": msg,
+                    "ping_owner": False,
+                }
+                await self.bus.publish_proactive_alert(payload)
+                await self.bus.set_state(habit_key, True, expire_seconds=43200)
+                logger.info(f"[ProactiveHub] Iniciativa autônoma: follow-up de hábito '{habit_name}' disparado.")
 
         except Exception as e:
             logger.debug(f"[ProactiveHub] Erro na iniciativa autônoma: {e}")
@@ -642,11 +714,12 @@ class ProactiveLifeHub:
                         return False
 
                     app_label = current_activity.get("project") or current_activity.get("app_class") or "Lazer"
+                    greeting = self._format_greeting_prefix()
                     payload = {
                         "type": "initiative_message",
                         "channel": "aigis-agenda",
                         "content": (
-                            f"🎯 Mestre, você está com **{ev.get('title', 'um compromisso')}** na agenda agora "
+                            f"🎯 {greeting}você está com **{ev.get('title', 'um compromisso')}** na agenda agora "
                             f"e já faz ~{int(elapsed_min)} min em **{app_label}**. Quer retomar o bloco ou replanejar o horário?"
                         ),
                         "ping_owner": False,

@@ -34,8 +34,8 @@ storage = MemoryStorage()
 persona_mgr = PersonaManager.get_instance()
 curator = DatasetCurator.get_instance()
 
-COGNITIVE_EXTRACTION_PROMPT = """Você é o motor cognitivo e de auto-reflexão da Aigis (IA assistente pessoal de Natanael).
-Sua função é analisar os diálogos recentes entre Natanael (ou outros usuários) e a Aigis e extrair conhecimento multidimensional para a evolução da assistente.
+COGNITIVE_EXTRACTION_PROMPT = """Você é o motor cognitivo e de auto-reflexão da Aigis (IA assistente pessoal local).
+Sua função é analisar os diálogos recentes entre o usuário e a Aigis e extrair conhecimento multidimensional para a evolução da assistente.
 
 Você deve extrair 5 dimensões em um único JSON estruturado:
 

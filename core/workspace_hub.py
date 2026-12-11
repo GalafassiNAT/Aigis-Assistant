@@ -107,24 +107,45 @@ class WorkspaceHub:
             return None
 
     # =========================================================================
-    # 3. Scanner de Interesses & Ideias de Pesquisa (Aigis, Redes Neurais, Mandarim)
+    # 3. Scanner Dinâmico de Interesses & Hubs via Grafo do Obsidian (0% GPU)
     # =========================================================================
 
     def scan_user_topics_and_studies(self) -> list[str]:
-        """Varre tópicos de estudo ativos (Chinese, Studying, NOS, Livros)."""
-        topics = []
+        """Extrai dinamicamente tópicos (`#tags`) e notas centrais (`backlinks`) do vault."""
+        topics: list[str] = []
         if not self.vault_path or not self.vault_path.exists():
             return topics
 
-        study_dir = self.vault_path / "Studying"
-        if study_dir.exists():
-            for folder in study_dir.iterdir():
-                if folder.is_dir():
-                    topics.append(f"Estudo: {folder.name}")
+        try:
+            graph = ObsidianGraphIndex(vault_path=self.vault_path)
+            graph.build_index()
 
-        proj_aigis = self.vault_path / "Projetos" / "Project AIGIS"
-        if proj_aigis.exists():
-            topics.append("Projeto Ativo: Project AIGIS (Experiência Sensorial e Abstração Emocional)")
+            generic_tags = {"daily", "diario", "diário", "note", "nota", "template"}
+            tag_counts: dict[str, int] = {}
+            brain_prefix = graph.aigis_brain_rel_path.strip("/").lower()
+
+            hub_candidates: list[tuple[int, str]] = []
+            for rel_path, node in graph.nodes_by_rel.items():
+                rel_norm = rel_path.lower().replace("\\", "/")
+                if brain_prefix and rel_norm.startswith(f"{brain_prefix}/"):
+                    continue
+                for tag in node.tags:
+                    if tag not in generic_tags:
+                        tag_counts[tag] = tag_counts.get(tag, 0) + 1
+                if not node.daily_date:
+                    bl_count = len(graph.backlinks.get(rel_path, set()))
+                    if bl_count > 0:
+                        hub_candidates.append((bl_count, node.stem))
+
+            top_tags = sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:4]
+            for tag, count in top_tags:
+                topics.append(f"Tag: #{tag} ({count})")
+
+            top_hubs = sorted(hub_candidates, key=lambda item: (-item[0], item[1]))[:4]
+            for bl_count, stem in top_hubs:
+                topics.append(f"Hub: {stem} ({bl_count} conexões)")
+        except Exception as e:
+            logger.debug(f"[WorkspaceHub] Falha ao escanear tópicos no grafo do Obsidian: {e}")
 
         return topics
 
@@ -141,9 +162,9 @@ class WorkspaceHub:
         # Resumo legível para o Prompt de Sistema da Aigis
         summary_lines = []
         if daily:
-            summary_lines.append(f"Última Daily Note ({daily['date']}): Foco: {daily.get('foco') or 'Geral'}")
-            if daily.get("log_tcc"):
-                summary_lines.append(f"Andamento TCC: {daily['log_tcc'][:120]}")
+            foco_str = daily.get("foco") or "Geral"
+            humor_str = f" | Humor: {daily['humor']}" if daily.get("humor") else ""
+            summary_lines.append(f"Última Daily Note ({daily['date']}): Foco: {foco_str}{humor_str}")
 
         active_projects = [f"{r['name']} ({r['branch']})" for r in repos]
         if active_projects:

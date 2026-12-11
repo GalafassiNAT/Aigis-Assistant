@@ -206,6 +206,6 @@ def test_window_focus_provider_selection_and_decoupled_watcher():
         await watcher.run_forever()
         assert watcher.provider.name == "fake_os"
         assert mem_bus.states["current_activity"]["category"] == "estudo"
-        assert "Sistemas" in mem_bus.states["current_activity"]["project"]
+        assert "Obsidian" in mem_bus.states["current_activity"]["project"]
 
     asyncio.run(_run_decoupled())

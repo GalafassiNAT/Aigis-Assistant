@@ -72,9 +72,139 @@ def strip_passive_blocks(text: str) -> str:
     return cleaned.strip()
 
 
-def load_system_prompt() -> str:
-    """Carrega as diretrizes do agente a partir do arquivo markdown."""
-    return Path("prompts/system.md").read_text(encoding="utf-8")
+_CACHED_SYSTEM_PROMPT: str | None = None
+
+_TRIVIAL_GREETING_WORDS: frozenset[str] = frozenset(
+    {
+        "oi",
+        "olá",
+        "ola",
+        "eai",
+        "eaí",
+        "eae",
+        "bom",
+        "dia",
+        "boa",
+        "tarde",
+        "noite",
+        "tudo",
+        "bem",
+        "ok",
+        "okay",
+        "blz",
+        "beleza",
+        "valeu",
+        "obrigado",
+        "obrigada",
+        "vlw",
+        "show",
+        "top",
+        "certo",
+        "combinado",
+        "sim",
+        "não",
+        "nao",
+        "tchau",
+        "até",
+        "ate",
+        "hello",
+        "hi",
+    }
+)
+
+_PTBR_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "para",
+        "com",
+        "sem",
+        "por",
+        "que",
+        "qual",
+        "quais",
+        "quem",
+        "onde",
+        "quando",
+        "como",
+        "sobre",
+        "meu",
+        "minha",
+        "meus",
+        "minhas",
+        "seu",
+        "sua",
+        "seus",
+        "suas",
+        "isso",
+        "isto",
+        "aquilo",
+        "aqui",
+        "ali",
+        "esta",
+        "este",
+        "esse",
+        "essa",
+        "você",
+        "voce",
+        "aigis",
+        "fala",
+        "dizer",
+        "saber",
+    }
+)
+
+
+def invalidate_system_prompt_cache() -> None:
+    """Limpa o cache em RAM do System Prompt (usado após atualizar seed ou em testes)."""
+    global _CACHED_SYSTEM_PROMPT
+    _CACHED_SYSTEM_PROMPT = None
+
+
+def _compose_system_prompt(seed_path: Path | None = None) -> str:
+    """Compõe o System Prompt estático uma vez no boot preservando Prefix KV Cache."""
+    from memory.seed_loader import get_owner_identity, load_user_seed
+
+    base = Path("prompts/system.md").read_text(encoding="utf-8")
+    identity = get_owner_identity(seed_path=seed_path)
+    seed = load_user_seed(seed_path=seed_path)
+
+    vault_env = (os.getenv("OBSIDIAN_VAULT_PATH") or "").strip()
+    projects_env = (os.getenv("PROJECTS_PATH") or "").strip()
+
+    lines: list[str] = [
+        f"- Nome/identificador configurado do proprietário: {identity['owner_name']}",
+    ]
+    if identity["preferred_nick"]:
+        lines.append(f"- Apelido preferido: {identity['preferred_nick']}")
+    if identity["honorific"]:
+        lines.append(f"- Tratamento preferido (opcional): {identity['honorific']}")
+    if identity["hardware_summary"]:
+        lines.append(f"- Ambiente de hardware declarado: {identity['hardware_summary']}")
+    if vault_env:
+        lines.append(f"- Vault do Obsidian configurado: `{vault_env}`")
+    if projects_env:
+        lines.append(f"- Diretório de projetos locais: `{projects_env}`")
+
+    seed_projects = [str(p).strip() for p in (seed.get("active_projects") or []) if str(p).strip()]
+    if seed_projects:
+        lines.append(f"- Projetos iniciais informados: {', '.join(seed_projects)}")
+
+    if not seed and not identity["preferred_nick"]:
+        lines.append(
+            "- Perfil inicial neutro: nenhuma semente privada (`user_seed.json`) foi fornecida; "
+            "aprenda preferências, projetos e rotinas organicamente pela conversa e conectores."
+        )
+
+    return base.rstrip() + "\n\n# Contexto Local Inicial (Estático no Boot)\n" + "\n".join(lines) + "\n"
+
+
+def load_system_prompt(force_reload: bool = False, seed_path: Path | None = None) -> str:
+    """Carrega e cacheia o System Prompt estático no boot para preservar 100% do Prefix KV Cache."""
+    global _CACHED_SYSTEM_PROMPT
+    if seed_path is not None:
+        return _compose_system_prompt(seed_path=seed_path)
+    if force_reload or _CACHED_SYSTEM_PROMPT is None:
+        _CACHED_SYSTEM_PROMPT = _compose_system_prompt()
+    return _CACHED_SYSTEM_PROMPT
 
 
 def should_enable_tools(user_text: str, conversation_messages: list[dict] | None = None) -> bool:
@@ -152,28 +282,17 @@ def should_enable_tools(user_text: str, conversation_messages: list[dict] | None
 async def recuperar_contexto_memoria(pergunta: str, user_id: str | None = None) -> str:
     """
     Busca no PostgreSQL (Grafo de Conhecimento + pgvector) fatos e memórias relevantes
-    apenas se a pergunta demonstrar necessidade de resgate factual.
+    sem listas hardcoded: ignora apenas saudações triviais e ranqueia tripletos por
+    sobreposição lexical dinâmica com a consulta.
     """
-    texto = pergunta.lower()
-    # Se for apenas saudação ou confirmação, não polui o prompt com tripletos
-    if not any(
-        k in texto
-        for k in (
-            "quem",
-            "qual",
-            "onde",
-            "quando",
-            "como",
-            "lembra",
-            "projeto",
-            "nick",
-            "discord",
-            "obsidian",
-            "rlos",
-            "você sabe",
-        )
-    ):
+    clean_q = strip_passive_blocks(pergunta).strip()
+    words = re.findall(r"[a-zA-ZÀ-ÿ0-9_-]+", clean_q.lower())
+    if not words:
         return ""
+    if len(words) <= 3 and all(w in _TRIVIAL_GREETING_WORDS for w in words):
+        return ""
+
+    query_tokens = [w for w in words if len(w) >= 3 and w not in _PTBR_STOPWORDS]
 
     try:
         from core.context import get_local_user
@@ -182,22 +301,42 @@ async def recuperar_contexto_memoria(pergunta: str, user_id: str | None = None) 
 
         storage = MemoryStorage()
         uid = user_id or get_local_user().user_id
-        linhas = []
-        vistos = set()
+        linhas: list[str] = []
+        vistos: set[str] = set()
 
-        # 1. Fatos do Grafo (Prioridade máxima: fatos atômicos consolidados)
+        # 1. Busca vetorial por similaridade semântica
+        query_vec = get_embedding(clean_q)
+        memorias = await storage.search_memories(
+            query_vec, limit=3, min_similarity=0.30, user_id=uid
+        )
+
+        # 2. Match lexical dinâmico contra os fatos estruturados do Grafo
         tripletos = await storage.get_all_triplets(user_id=uid)
-        for t in tripletos[:15]:
+        scored_triplets: list[tuple[int, str]] = []
+        for t in tripletos:
             fato = f"{t.subject} -> {t.predicate} -> {t.object}"
+            fato_lower = fato.lower()
+            score = sum(1 for tok in query_tokens if tok in fato_lower)
+            if score > 0:
+                scored_triplets.append((score, fato))
+
+        scored_triplets.sort(key=lambda item: item[0], reverse=True)
+        for _, fato in scored_triplets[:8]:
             if fato not in vistos:
                 vistos.add(fato)
                 linhas.append(f"- Fato: {fato}")
 
-        # 2. Busca vetorial por similaridade semântica (threshold calibrado para PT-BR: 0.25)
-        query_vec = get_embedding(pergunta)
-        memorias = await storage.search_memories(
-            query_vec, limit=2, min_similarity=0.30, user_id=uid
+        is_reflective_query = any(
+            marker in clean_q.lower()
+            for marker in ("quem", "qual", "lembra", "você sabe", "voce sabe", "meu", "minha", "sobre mim")
         )
+        if is_reflective_query and len(linhas) < 3:
+            for t in tripletos[:5]:
+                fato = f"{t.subject} -> {t.predicate} -> {t.object}"
+                if fato not in vistos:
+                    vistos.add(fato)
+                    linhas.append(f"- Fato: {fato}")
+
         for m in memorias:
             if m.content not in vistos:
                 vistos.add(m.content)
@@ -684,7 +823,10 @@ async def chat(
                 and is_asking_to_read_email
                 and (
                     any(header in conteudo_lower for header in ("assunto:", "subject:", "de: ", "para: "))
-                    or any(greeting in conteudo_lower for greeting in ("caro natanael", "olá natanael", "fim do e-mail"))
+                    or any(
+                        greeting in conteudo_lower
+                        for greeting in ("caro usuário", "prezado ", "prezada ", "olá usuário", "fim do e-mail")
+                    )
                     or "atenciosamente" in conteudo_lower
                 )
             )

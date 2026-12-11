@@ -34,21 +34,24 @@ class ContextManager:
 
     def set_system_prompt(self, template: str):
         """
-        Injeta dinamicamente os dados do usuário atual e o contexto temporal no System Prompt.
+        Injeta dinamicamente os dados do usuário no System Prompt sem quebrar
+        chaves JSON literais e preservando a estabilidade do Prefix KV Cache.
         """
-        import datetime
-
-        now = datetime.datetime.now()
-        data_formatada = now.strftime("%A, %d de %B de %Y (%H:%M)")
-
-        content = template.format(
-            username=self.user.name,
-            user_id=self.user.user_id,
-            user_type="Dono do Sistema (Acesso Completo)"
+        user_type = (
+            "Dono do Sistema (Acesso Completo)"
             if self.user.is_owner
-            else "Usuário Convidado (Modo Diálogo)",
-            current_date=data_formatada,
+            else "Usuário Convidado (Modo Diálogo)"
         )
+        content = (
+            template.replace("{username}", self.user.name)
+            .replace("{user_id}", self.user.user_id)
+            .replace("{user_type}", user_type)
+        )
+        if "{current_date}" in content:
+            import datetime
+
+            data_formatada = datetime.datetime.now().strftime("%A, %d de %B de %Y (%H:%M)")
+            content = content.replace("{current_date}", data_formatada)
 
         if self.messages and self.messages[0].get("role") == "system":
             self.messages[0]["content"] = content

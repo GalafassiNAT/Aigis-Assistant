@@ -36,7 +36,6 @@ DEDICATED_CHANNEL_NAME = os.getenv("DISCORD_DEDICATED_CHANNEL", "test").lower()
 
 # Tópicos que disparam intervenção proativa do bot em canais gerais
 PROACTIVE_TOPICS = [
-    r"\brlos\b",
     r"\baigis\b",
     r"\bworld model\b",
     r"\bagente[s]?\b",
