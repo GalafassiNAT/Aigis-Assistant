@@ -17,6 +17,7 @@ if sys.platform == "win32":
 
 import discord
 from dotenv import load_dotenv
+from loguru import logger
 
 from core.bus import CH_DISCORD_EVENTS, STREAM_PROACTIVE_ALERTS, EventBus
 from core.client import chat, load_system_prompt

@@ -356,7 +356,6 @@ async def obter_contexto_cognitivo_completo(pergunta: str, user_id: str | None =
     """
     from core.context import get_local_user
     from core.persona import PersonaManager
-    from memory.embeddings import get_embedding
     from memory.storage import MemoryStorage
 
     storage = MemoryStorage()

@@ -7,7 +7,7 @@ Responsável por:
 """
 
 import os
-from typing import Any
+
 import discord
 from loguru import logger
 

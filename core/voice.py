@@ -12,10 +12,10 @@ Arquitetura:
 """
 
 import asyncio
+import contextlib
 import glob
 import io
 import os
-import re
 import sys
 import threading
 import time
@@ -26,313 +26,20 @@ if sys.platform.startswith("linux"):
     os.environ.setdefault("MIOPEN_FIND_MODE", "FAST")
     os.environ.setdefault("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL", "1")
 
-import contextlib
-import numpy as np
+import numpy as np  # noqa: E402
 
 np.float = float
 np.complex = complex
-import sounddevice as sd
-import soundfile as sf
-import torch
-from kokoro_onnx import Kokoro
-from loguru import logger
+import sounddevice as sd  # noqa: E402
+import soundfile as sf  # noqa: E402
+import torch  # noqa: E402
+from kokoro_onnx import Kokoro  # noqa: E402
+from loguru import logger  # noqa: E402
 
-from core.vocal_tract import InVRAMVocalTractAigis
+from core.text_normalizer import expand_numbers_pt_br, normalize_text_for_tts  # noqa: E402
+from core.vocal_tract import InVRAMVocalTractAigis  # noqa: E402
 
-_UNIDADES = (
-    "zero",
-    "um",
-    "dois",
-    "três",
-    "quatro",
-    "cinco",
-    "seis",
-    "sete",
-    "oito",
-    "nove",
-    "dez",
-    "onze",
-    "doze",
-    "treze",
-    "quatorze",
-    "quinze",
-    "dezesseis",
-    "dezessete",
-    "dezoito",
-    "dezenove",
-)
-
-_DEZENAS = (
-    "",
-    "",
-    "vinte",
-    "trinta",
-    "quarenta",
-    "cinquenta",
-    "sessenta",
-    "setenta",
-    "oitenta",
-    "noventa",
-)
-
-_CENTENAS = (
-    "",
-    "cento",
-    "duzentos",
-    "trezentos",
-    "quatrocentos",
-    "quinhentos",
-    "seiscentos",
-    "setecentos",
-    "oitocentos",
-    "novecentos",
-)
-
-
-def _int_to_pt_br(n: int) -> str:
-    """Converte inteiros de 0 a 999.999 para extenso em português brasileiro sem dependências externas."""
-    if n < 0:
-        return "menos " + _int_to_pt_br(-n)
-    if n < 20:
-        return _UNIDADES[n]
-    if n < 100:
-        d, u = divmod(n, 10)
-        return _DEZENAS[d] if u == 0 else f"{_DEZENAS[d]} e {_UNIDADES[u]}"
-    if n == 100:
-        return "cem"
-    if n < 1000:
-        c, r = divmod(n, 100)
-        return _CENTENAS[c] if r == 0 else f"{_CENTENAS[c]} e {_int_to_pt_br(r)}"
-    if n < 1_000_000:
-        m, r = divmod(n, 1000)
-        prefix = "mil" if m == 1 else f"{_int_to_pt_br(m)} mil"
-        if r == 0:
-            return prefix
-        if r < 100 or r % 100 == 0:
-            return f"{prefix} e {_int_to_pt_br(r)}"
-        return f"{prefix} {_int_to_pt_br(r)}"
-    return " ".join(_UNIDADES[int(d)] for d in str(n))
-
-
-def expand_numbers_pt_br(text: str) -> str:
-    """Expande horários, porcentagens e numerais cardinais para extenso em PT-BR."""
-    # Horários ex: 14:30 -> quatorze e trinta
-    def _repl_time(m: re.Match) -> str:
-        h, mins = int(m.group(1)), int(m.group(2))
-        if mins == 0:
-            return f"{_int_to_pt_br(h)} horas"
-        return f"{_int_to_pt_br(h)} e {_int_to_pt_br(mins)}"
-
-    text = re.sub(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", _repl_time, text)
-
-    # Porcentagens ex: 50% -> cinquenta por cento
-    text = re.sub(
-        r"\b(\d+)\s*%",
-        lambda m: f"{_int_to_pt_br(int(m.group(1)))} por cento",
-        text,
-    )
-
-    # Decimais simples ex: 3,5 ou 3.5 -> três vírgula cinco
-    text = re.sub(
-        r"\b(\d+)[,.](\d+)\b",
-        lambda m: f"{_int_to_pt_br(int(m.group(1)))} vírgula {_int_to_pt_br(int(m.group(2)))}",
-        text,
-    )
-
-    # Inteiros gerais ex: 5 -> cinco, 2026 -> dois mil e vinte e seis
-    text = re.sub(
-        r"\b(\d{1,6})\b",
-        lambda m: _int_to_pt_br(int(m.group(1))),
-        text,
-    )
-    return text
-
-
-_ANGLICISMS_PTBR: dict[str, str] = {
-    # Linguagens e Runtimes
-    "TypeScript": "Táipscripte",
-    "JavaScript": "Javascripte",
-    "Python": "Páiton",
-    "Pytest": "Páiteste",
-    "Node.js": "Nôude Jota-Esse",
-    "NodeJS": "Nôude Jota-Esse",
-    "Node": "Nôude",
-    "Next.js": "Nékst Jota-Esse",
-    "NextJS": "Nékst Jota-Esse",
-    "Next": "Nékst",
-    "React": "Ríéct",
-    "Rust": "Râst",
-    "Golang": "Goulêngue",
-    "Django": "Djângo",
-    "FastAPI": "Fást-a-pê-í",
-    "Flutter": "Fláter",
-    "Kotlin": "Kótlin",
-    "HTML": "Agá-tê-eme-éle",
-    "CSS": "Cê-esse-esse",
-    "SQL": "Esse-quê-ele",
-    "JSON": "Jêison",
-    "YAML": "Iâmel",
-    "XML": "Xis-eme-éle",
-    "Bash": "Bésh",
-    "PowerShell": "Póuer-shél",
-    "Shell": "Shél",
-    # Infraestrutura e Ferramentas
-    "Docker": "Dóquer",
-    "Kubernetes": "Cubernetes",
-    "Desktop": "Désktop",
-    "Linux": "Línux",
-    "Windows": "Uíndous",
-    "Discord": "Díscorde",
-    "Obsidian": "Obsídian",
-    "PostgreSQL": "Póstgres",
-    "Postgres": "Póstgres",
-    "SQLite": "Esse-quê-ele-láite",
-    "MySQL": "Mái-esse-quê-ele",
-    "Redis": "Rédis",
-    "GitHub": "Guít-râb",
-    "GitLab": "Guít-léb",
-    "Git": "Guít",
-    "Vulkan": "Vúlcan",
-    "Whisper": "Uísper",
-    "DeepSeek": "Díp-síik",
-    "OpenAI": "Ôupen-êi-ái",
-    "Llama": "Lhama",
-    "GGUF": "Gê-gê-u-éfe",
-    "CUDA": "Cúda",
-    "ROCm": "Róc-eme",
-    "ONNX": "Ônix",
-    # Hardware e Componentes
-    "CPU": "Cê-pê-ú",
-    "CPUs": "Cê-pê-ús",
-    "GPU": "Gê-pê-ú",
-    "GPUs": "Gê-pê-ús",
-    "VRAM": "Vê-râm",
-    "RAM": "Râm",
-    "SSD": "Esse-esse-dê",
-    "SSDs": "Esse-esse-dês",
-    "HDD": "Agá-dê",
-    "HDDs": "Agá-dês",
-    "USB": "U-esse-bê",
-    # Siglas Técnicas
-    "API": "Á-Pê-Í",
-    "APIs": "Á-Pê-Ís",
-    "CLI": "Cê-éle-í",
-    "GUI": "Gúi",
-    "SDK": "Esse-dê-cá",
-    "LLM": "Éle-éle-ême",
-    "LLMs": "Éle-éle-êmes",
-    "STT": "Esse-tê-tê",
-    "TTS": "Tê-tê-esse",
-    "RVC": "Érre-vê-cê",
-    "AI": "A-Í",
-    # Engenharia de Software
-    "Backend": "Béqui-ênd",
-    "Frontend": "Frônt-ênd",
-    "Fullstack": "Ful-stéqui",
-    "Frameworks": "Freim-uôrques",
-    "Framework": "Freim-uôrque",
-    "Libraries": "Láibraris",
-    "Library": "Láibrari",
-    "Libs": "Líbis",
-    "Lib": "Líbi",
-    "Deploys": "Deplóis",
-    "Deploy": "Deplói",
-    "Bugs": "Bágues",
-    "Bug": "Bágue",
-    "Debugging": "Dibáguing",
-    "Debug": "Dibágue",
-    "Features": "Fítchurs",
-    "Feature": "Fítchur",
-    "Releases": "Relíises",
-    "Release": "Relíise",
-    "Pull Requests": "Pul Riquésts",
-    "Pull Request": "Pul Riquést",
-    "PR": "Pê-Érre",
-    "Commits": "Comítis",
-    "Commit": "Comíti",
-    "Merge": "Mêrge",
-    "Branches": "Brântches",
-    "Branch": "Brântch",
-    "Repos": "Rêpos",
-    "Repo": "Rêpo",
-    "Threads": "Tréds",
-    "Thread": "Tréd",
-    "Loops": "Lúps",
-    "Loop": "Lúp",
-    "Streaming": "Stríming",
-    "Stream": "Strím",
-    "Hardware": "Rárduér",
-    "Software": "Sóftuér",
-    "Firmware": "Fírmuér",
-    "Online": "On-láine",
-    "Offline": "Of-láine",
-    "Prompts": "Prômpts",
-    "Prompt": "Prômpt",
-    "Reviews": "Reviús",
-    "Review": "Reviú",
-    "Links": "Línques",
-    "Link": "Línque",
-    "Setup": "Setápe",
-    "Saves": "Sêives",
-    "Save": "Sêive",
-    "Backups": "Béqui-ápes",
-    "Backup": "Béqui-ápe",
-    "Layouts": "Lêi-áutes",
-    "Layout": "Lêi-áute",
-    "Feedbacks": "Fídi-béquis",
-    "Feedback": "Fídi-béqui",
-    "Tokens": "Tôquens",
-    "Token": "Tôquen",
-    "Benchmarks": "Bêntch-marks",
-    "Benchmark": "Bêntch-mark",
-    "Plugins": "Plúguins",
-    "Plugin": "Plúguin",
-    "Builds": "Bílds",
-    "Build": "Bíld",
-    "Endpoints": "Énd-points",
-    "Endpoint": "Énd-point",
-    "Payloads": "Pêi-louds",
-    "Payload": "Pêi-loud",
-    "Callbacks": "Cól-béquis",
-    "Callback": "Cól-béqui",
-    "Middlewares": "Mídel-uérs",
-    "Middleware": "Mídel-uér",
-    "Websites": "Uéb-sáites",
-    "Website": "Uéb-sáite",
-    "Web": "Uéb",
-    "Status": "Státus",
-    "Default": "Defôult",
-    "Logs": "Lógues",
-    "Log": "Lógue",
-    "Check": "Tchéque",
-    "Upload": "Up-lôud",
-    "Download": "Doun-lôud",
-    "Devs": "Dévis",
-    "Dev": "Déve",
-    "Apps": "Épis",
-    "App": "Épe",
-    "Packages": "Péquedjes",
-    "Package": "Péquedj",
-    "Scripts": "Escrípts",
-    "Script": "Escrípt",
-    "Servers": "Sérvers",
-    "Server": "Sérver",
-    "Localhost": "Loucal-rôust",
-    "Databases": "Dêita-bêises",
-    "Database": "Dêita-bêise",
-    "Tasks": "Tásks",
-    "Task": "Tásk",
-    "Background": "Béqui-gráund",
-    "Realtime": "Ríal-táime",
-    "Real-time": "Ríal-táime",
-}
-
-_ANGLICISMS_KEYS = sorted(_ANGLICISMS_PTBR.keys(), key=len, reverse=True)
-_ANGLICISMS_PATTERN = re.compile(
-    r"\b(" + "|".join(re.escape(k) for k in _ANGLICISMS_KEYS) + r")\b",
-    re.IGNORECASE,
-)
-_ANGLICISMS_LOOKUP = {k.lower(): v for k, v in _ANGLICISMS_PTBR.items()}
+__all__ = ["VoiceSynthesizer", "expand_numbers_pt_br"]
 
 
 class VoiceSynthesizer:
@@ -589,44 +296,8 @@ class VoiceSynthesizer:
         return "en" if matches >= 2 or (len(words) <= 3 and matches >= 1) else "pt"
 
     def _normalize_phonetics(self, text: str, lang: str) -> str:
-        """
-        Garante pronúncia integral de todas as palavras, numerais, siglas e nome 'Aigis'.
-        """
-        # Remove formatação Markdown (*, _, #, `) e parênteses de metadados
-        clean = re.sub(r"[*_#`~()]+", " ", text)
-
-        if lang == "en":
-            return re.sub(r"\bAigis\b", "Eyegis", clean, flags=re.IGNORECASE).strip()
-
-        # 1. 'Áiguis' gera o Hard G autêntico ('gu' como em Guilherme)
-        clean = re.sub(r"\bAigis\b", "Áiguis", clean, flags=re.IGNORECASE)
-
-        # 2. Anglicismos e termos técnicos frequentes em PT-BR para pronúncia natural nativa
-        clean = _ANGLICISMS_PATTERN.sub(
-            lambda m: _ANGLICISMS_LOOKUP[m.group(0).lower()], clean
-        )
-
-        # 2. Travessões isolados (" - " ou " — ") viram pausa natural de vírgula (preserva hífens em quinta-feira, servi-lo)
-        clean = re.sub(r"\s+[-–—]+\s+", ", ", clean)
-
-        # 3. Expande todos os números, horários e anos (ex: 5 -> cinco, 2026 -> dois mil e vinte e seis)
-        clean = expand_numbers_pt_br(clean)
-
-        # 5. Normaliza exclamações no meio de frases para ponto final (evita aceleração abrupta no F5-TTS)
-        clean = re.sub(r"!\s+(?=[A-Za-zÀ-ÿ])", ". ", clean)
-
-        # 6. Remove pontuações duplicadas e espaços múltiplos
-        clean = re.sub(r"[!]{2,}", "!", clean)
-        clean = re.sub(r"[?]{2,}", "?", clean)
-        clean = re.sub(r"[.]{2,}", ".", clean)
-        clean = re.sub(r"\s+", " ", clean).strip()
-
-        if clean.endswith((",", ";", ":", "-")):
-            clean = clean[:-1].strip() + "."
-        elif clean and not clean.endswith((".", "!", "?")):
-            clean += "."
-
-        return clean
+        """Delega a normalização semiótica/fonética ao módulo puro `core.text_normalizer`."""
+        return normalize_text_for_tts(text, lang=lang)
 
     async def _fetch_edge_tts(self, clean_text: str) -> tuple[np.ndarray, int] | None:
         """Sintetiza áudio via Edge-TTS (FranciscaNeural) 100% em memória RAM via WebSocket sem I/O de disco."""

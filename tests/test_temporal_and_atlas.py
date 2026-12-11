@@ -172,12 +172,14 @@ def test_postgres_temporal_tables_and_ledger_roundtrip():
     async def _run_roundtrip():
         await storage.ensure_temporal_tables()
         now = datetime.now().astimezone()
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        session_start = max(day_start, now - timedelta(minutes=30))
         await storage.add_activity_session(
             app_class="code",
             window_title="temporal_state.py — Aigis-Assistant",
             category="desenvolvimento",
             project="Aigis-Assistant",
-            started_at=now - timedelta(minutes=30),
+            started_at=session_start,
             ended_at=now,
             duration_seconds=1800,
             is_productive=True,

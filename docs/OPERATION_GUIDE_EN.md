@@ -162,8 +162,8 @@ The repository enforces strict formatting via **Ruff** defined in `pyproject.tom
 # Install CPU OCR dependency if needed
 pip install rapidocr-onnxruntime
 
-# Run Vision, Router, SystemAtlas, ActivityWatcher, Communication, Obsidian Graph, Seed, and Redis Streams tests
-python -m pytest tests/test_vision_and_router.py tests/test_temporal_and_atlas.py tests/test_messaging_and_providers.py tests/test_router_presets_and_dreamer.py tests/test_modular_router_comm_and_obsidian.py tests/test_generic_persona_habits_and_seed.py -v
+# Run Vision, Router, SystemAtlas, ActivityWatcher, Communication, Obsidian Graph, Seed, TTS Normalizer, and Redis Streams tests
+python -m pytest tests/test_vision_and_router.py tests/test_temporal_and_atlas.py tests/test_messaging_and_providers.py tests/test_router_presets_and_dreamer.py tests/test_modular_router_comm_and_obsidian.py tests/test_generic_persona_habits_and_seed.py tests/test_text_normalizer.py -v
 
 # Phase 1 benchmark (fd/rg/psutil/TemporalStateLedger latencies and 0-VRAM check)
 python tests/benchmark_system_awareness.py
@@ -181,6 +181,7 @@ python -m ruff format core interfaces memory perception tools
 
 Aigis continuously extracts training data and evolves its emotional state through organic usage without requiring hardcoded personal profiles in versioned code:
 - **Optional User Seed & Custom Habits (`config/user_seed.example.json` → `data/user_seed.json`, `data/habits.json`, `data/activity_rules.json`):** All private local configs live under gitignored `data/` paths. When omitted, Aigis boots neutrally, auto-discovers local Git repositories in `PROJECTS_PATH` (`discover_local_projects`), extracts Obsidian vault tags/hubs (`WorkspaceHub`), and learns user identity, projects, and habits organically via conversation and connectors. To optionally preload persona/habits/facts into PostgreSQL: `python -m memory.seed_loader`.
+- **Decoupled PT-BR Voice Text Normalizer (`core/text_normalizer.py`, `config/pronunciation_ptbr.json`):** Pure-Python (`0% GPU`) numeric expansion and algorithmic acronym speller backed by a versioned JSON lexicon and optional gitignored overrides in `data/pronunciation_overrides.json` (`AIGIS_PRONUNCIATION_OVERRIDES_PATH`).
 - **Dynamic Persona State (`data/persona_state.json`):** Created locally at first boot; tracks mood, affinity score, optional honorific, and learned insider vocabulary.
 - **Optional Daily Note Template (`docs/templates/daily_note_example.md`):** Recommended Obsidian Daily Note starter (Aigis also adapts to any custom Markdown template via one-shot closed-set discovery in `ObsidianGraphIndex.discover_daily_schema_once`, distills free-form prose notes into `data/reflections/daily_mood_cache.json` after `IDLE_DAILY_MOOD_HOUR` cached by `mtime`, injects the O(1) TTL snapshot at prompt tail, and exposes on-demand RAG queries via `read_daily_notes_context` across the 24 tools).
 - **SFT Dataset (`data/training/aigis_sft.jsonl`):** Multi-turn conversational sessions automatically captured for Supervised Fine-Tuning.

@@ -543,6 +543,7 @@ def create_calendar_event(
     try:
         from datetime import datetime, timedelta
         from pathlib import Path
+
         from google.oauth2.credentials import Credentials
         from googleapiclient.discovery import build
 
@@ -681,6 +682,7 @@ def delete_calendar_event(event_id: str | None = None, title: str | None = None)
     """
     try:
         from pathlib import Path
+
         from google.oauth2.credentials import Credentials
         from googleapiclient.discovery import build
 
@@ -729,6 +731,7 @@ def search_google_drive(query: str, max_results: int = 5) -> str:
     """
     try:
         from pathlib import Path
+
         from google.oauth2.credentials import Credentials
         from googleapiclient.discovery import build
 
@@ -776,6 +779,7 @@ def read_google_drive_file(file_id: str, max_chars: int = 4000) -> str:
     try:
         import io
         from pathlib import Path
+
         from google.oauth2.credentials import Credentials
         from googleapiclient.discovery import build
         from googleapiclient.http import MediaIoBaseDownload
@@ -829,6 +833,7 @@ def read_email_body(email_id: str | None = None, subject_query: str | None = Non
     try:
         import base64
         from pathlib import Path
+
         from google.oauth2.credentials import Credentials
         from googleapiclient.discovery import build
 

@@ -22,7 +22,11 @@ from core.persona import PersonaManager  # noqa: E402
 from core.proactive_hub import ProactiveLifeHub  # noqa: E402
 from core.workspace_hub import WorkspaceHub  # noqa: E402
 from memory.seed_loader import apply_seed_to_memory, load_tracked_habits, load_user_seed  # noqa: E402
-from perception.activity_watcher import clear_project_cache, classify_window, discover_local_projects  # noqa: E402
+from perception.activity_watcher import (  # noqa: E402
+    classify_window,
+    clear_project_cache,
+    discover_local_projects,
+)
 
 
 class _FakeBus:

@@ -7,17 +7,16 @@ Agrega informações sobre:
 4. Perfil de hábitos e interesses do usuário compilado para a Aigis
 """
 
-import asyncio
 import os
-import re
 import subprocess
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
 from dotenv import load_dotenv
 from loguru import logger
 
-from core.bus import CH_PROACTIVE_ALERTS, EventBus
+from core.bus import EventBus
 from perception.obsidian_graph import ObsidianGraphIndex
 
 load_dotenv()

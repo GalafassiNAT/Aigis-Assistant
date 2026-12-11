@@ -23,7 +23,6 @@ from perception.window_providers import (
     WindowFocusProvider,
     WindowInfo,
     detect_window_provider,
-    discover_hyprland_socket2,
 )
 
 CONFIG_RULES_PATH = Path(os.getenv("AIGIS_ACTIVITY_RULES_PATH", "data/activity_rules.json"))
