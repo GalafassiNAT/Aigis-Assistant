@@ -118,6 +118,7 @@ IDLE_MIN_INACTIVITY_MINUTES=15
 IDLE_BOREDOM_COOLDOWN_SECONDS=10800
 IDLE_DREAM_COOLDOWN_SECONDS=43200
 IDLE_MAX_GTT_USED_MIB=1536
+IDLE_DAILY_MOOD_HOUR=20
 
 # Obsidian Knowledge Graph & `Aigis Brain` Subdirectory (persisted in data/obsidian_config.json)
 OBSIDIAN_CONFIG_PATH=data/obsidian_config.json
@@ -178,7 +179,7 @@ python -m ruff format core interfaces memory perception tools
 
 Aigis continuously extracts training data and evolves its emotional state through organic usage:
 - **Dynamic Persona State (`data/persona_state.json`):** Tracks mood, affinity score, and learned insider vocabulary.
-- **Optional Daily Note Template (`docs/templates/daily_note_example.md`):** Recommended Obsidian Daily Note starter (Aigis also adapts to any custom Markdown template via one-shot closed-set discovery in `ObsidianGraphIndex.discover_daily_schema_once` and distills free-form prose notes into `data/reflections/daily_mood_cache.json` cached by `mtime`).
+- **Optional Daily Note Template (`docs/templates/daily_note_example.md`):** Recommended Obsidian Daily Note starter (Aigis also adapts to any custom Markdown template via one-shot closed-set discovery in `ObsidianGraphIndex.discover_daily_schema_once`, distills free-form prose notes into `data/reflections/daily_mood_cache.json` after `IDLE_DAILY_MOOD_HOUR` cached by `mtime`, injects the O(1) TTL snapshot at prompt tail, and exposes on-demand RAG queries via `read_daily_notes_context` across the 24 tools).
 - **SFT Dataset (`data/training/aigis_sft.jsonl`):** Multi-turn conversational sessions automatically captured for Supervised Fine-Tuning.
 - **DPO Dataset (`data/training/aigis_dpo.jsonl`):** Preference pairs (`chosen`/`rejected`) captured whenever the user corrects or critiques an assistant turn.
 - For fine-tuning execution details, refer to the [LoRA Fine-Tuning Plan](LORA_FINETUNING_PLAN_EN.md).

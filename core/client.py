@@ -42,6 +42,10 @@ _TEMPORAL_STATE_RE = re.compile(
     r"\[Estado Temporal & Operacional[^\]]*\].*?\[Fim do Estado Temporal\]",
     re.DOTALL,
 )
+_PASSIVE_DAILY_MOOD_RE = re.compile(
+    r"\[Contexto Diário Recente[^\]]*\].*?\[Fim do Contexto Diário\]",
+    re.DOTALL,
+)
 _CLOCK_LINE_RE = re.compile(r"\[Relógio do Sistema: [^\]]*\]")
 _USER_MSG_MARKER_RE = re.compile(r"\[Mensagem Atual do Usuário\]:\s*")
 _AUTO_ATTACHMENT_RE = re.compile(
@@ -60,6 +64,7 @@ def strip_passive_blocks(text: str) -> str:
     cleaned = _PASSIVE_VISUAL_RE.sub("", text)
     cleaned = _PASSIVE_MEMORY_RE.sub("", cleaned)
     cleaned = _TEMPORAL_STATE_RE.sub("", cleaned)
+    cleaned = _PASSIVE_DAILY_MOOD_RE.sub("", cleaned)
     cleaned = _CLOCK_LINE_RE.sub("", cleaned)
     cleaned = _USER_MSG_MARKER_RE.sub("", cleaned)
     cleaned = _CHANNEL_PREFIX_RE.sub("", cleaned.lstrip())
@@ -120,6 +125,7 @@ def should_enable_tools(user_text: str, conversation_messages: list[dict] | None
         r"\b(ram|vram|cpu|docker|portas|processos|sistema|m[aá]quina|desempenho)\b",
         r"\b(busc(?:a|e|ar) no c[oó]digo|procur(?:a|e|ar) no c[oó]digo|estrutura da pasta|[aá]rvore de arquivos|diret[oó]rios)\b",
         r"\b(relat[oó]rio de atividade|quanto tempo|o que (?:eu )?fiz hoje|minhas tarefas|(?:adicion(?:a|e|ar)|inici(?:a|e|ar)|conclu(?:i|a|ir)|finaliz(?:a|e|ar)|nova) tarefa|marcar como conclu[ií]da|backlog|plano ativo)\b",
+        r"\b(obsidian|daily note|nota di[aá]ria|notas di[aá]rias|grafo|wikilink|aigis brain)\b",
         r"\.txt\b|\.md\b|\.py\b|\.json\b|\.sh\b",
     ]
     if any(re.search(p, texto) for p in ACTION_PATTERNS):
@@ -480,6 +486,17 @@ async def chat(
             )
             if temporal_ledger_block:
                 temporal_info += f"\n\n{temporal_ledger_block}"
+        except Exception:
+            pass
+
+        try:
+            from perception.obsidian_graph import ObsidianGraphIndex
+
+            mood_snap = ObsidianGraphIndex.get_instance().get_cached_mood_snapshot(
+                max_chars=320, ttl_seconds=300.0
+            )
+            if mood_snap:
+                temporal_info += f"\n[Contexto Diário Recente (Obsidian — referência passiva)]: {mood_snap} [Fim do Contexto Diário]"
         except Exception:
             pass
 

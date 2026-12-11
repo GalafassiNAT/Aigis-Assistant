@@ -114,6 +114,7 @@ class IdleDreamer:
         )
         self.max_vram_used_mib = float(os.getenv("IDLE_MAX_VRAM_USED_MIB") or "3500")
         self.max_gtt_used_mib = float(os.getenv("IDLE_MAX_GTT_USED_MIB") or "1536")
+        self.daily_mood_preferred_hour = int(os.getenv("IDLE_DAILY_MOOD_HOUR") or "20")
 
     @staticmethod
     def _read_amd_drm_metric_mib(filename: str) -> float | None:
@@ -352,9 +353,9 @@ class IdleDreamer:
         )
 
     async def run_daily_mood_distillation_cycle(
-        self, max_notes: int = 2, force: bool = False
+        self, max_notes: int = 2, force: bool = False, current_hour: int | None = None
     ) -> dict[str, Any] | None:
-        """Destila humor/energia/foco das Daily Notes alteradas (cache por `mtime`, via preset `fast`)."""
+        """Destila humor/energia/foco das Daily Notes alteradas (cache por `mtime`, após hora alvo do dia)."""
         if not self.enabled and not force:
             return None
 
@@ -381,10 +382,16 @@ class IdleDreamer:
         if not daily_nodes:
             return None
 
+        local_now = datetime.now()
+        hour = local_now.hour if current_hour is None else int(current_hour)
+        today_iso = local_now.strftime("%Y-%m-%d")
+
         cache = self._load_mood_cache()
         pending: list[tuple[str, Any, str]] = []
         for node in daily_nodes[-max(1, max_notes) :]:
             date_str = node.daily_date or node.stem.split()[0]
+            if not force and date_str == today_iso and hour < self.daily_mood_preferred_hour:
+                continue
             try:
                 raw_text = node.full_path.read_text(encoding="utf-8", errors="replace").strip()
             except OSError:
@@ -437,6 +444,7 @@ class IdleDreamer:
 
         if distilled_dates:
             self._save_mood_cache(cache, max_entries=30)
+            ObsidianGraphIndex.get_instance().invalidate_mood_cache()
             logger.info(
                 f"[IdleDreamer] Destilação diária salva para {distilled_dates} ({route.model})."
             )

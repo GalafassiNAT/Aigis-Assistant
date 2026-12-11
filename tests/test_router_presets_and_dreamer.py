@@ -281,3 +281,78 @@ def test_idle_dreamer_curiosity_skips_secrets_and_aigis_brain(tmp_path: Path) ->
     sampled = dreamer.scan_obsidian_curiosity(max_notes=5)
     paths = [item["relative_path"] for item in sampled]
     assert paths == ["estudo_normal.md"]
+
+
+def test_idle_dreamer_end_of_day_gate_skips_today_before_target_hour(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import datetime, timedelta
+
+    vault = tmp_path / "vault"
+    daily = vault / "Daily Notes"
+    daily.mkdir(parents=True)
+    reflections = tmp_path / "reflections"
+    cfg_path = tmp_path / "obsidian_config.json"
+    cfg_path.write_text(json.dumps({"vault_path": str(vault)}), encoding="utf-8")
+
+    now_local = datetime.now()
+    yesterday_iso = (now_local - timedelta(days=1)).strftime("%Y-%m-%d")
+    today_iso = now_local.strftime("%Y-%m-%d")
+
+    (daily / f"{yesterday_iso} (Yesterday).md").write_text(
+        "Ontem avancei bastante nos experimentos de ablação do TCC e revisei os gráficos.",
+        encoding="utf-8",
+    )
+    (daily / f"{today_iso} (Today).md").write_text(
+        "Hoje comecei a modularizar a leitura passiva das Daily Notes no cliente da Aigis.",
+        encoding="utf-8",
+    )
+
+    fake_bus = SimpleNamespace(get_state=AsyncMock(return_value=None))
+    mock_create = AsyncMock(
+        return_value=SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(
+                        content=json.dumps(
+                            {
+                                "mood": "focada",
+                                "energy": "alta",
+                                "focus": "TCC",
+                                "summary": "Progresso consistente no TCC.",
+                            }
+                        )
+                    )
+                )
+            ]
+        )
+    )
+    fake_router = SimpleNamespace(
+        is_local_llm_available=AsyncMock(return_value=True),
+        get_local_route=lambda task_type="fast": SimpleNamespace(
+            client=SimpleNamespace(
+                chat=SimpleNamespace(completions=SimpleNamespace(create=mock_create))
+            ),
+            model="qwen-coder",
+        ),
+    )
+
+    monkeypatch.setenv("IDLE_DAILY_MOOD_HOUR", "20")
+    dreamer = IdleDreamer(
+        bus=fake_bus,  # type: ignore[arg-type]
+        router=fake_router,  # type: ignore[arg-type]
+        vault_path=vault,
+        reflections_dir=reflections,
+        config_path=cfg_path,
+    )
+    monkeypatch.setattr(dreamer, "is_gpu_free_for_idle_work", lambda: (True, "gpu_free"))
+
+    # Às 14h (< 20h), destila apenas a nota de ontem e preserva a de hoje para o fim do dia
+    res_day = asyncio.run(dreamer.run_daily_mood_distillation_cycle(current_hour=14))
+    assert res_day is not None
+    assert res_day["distilled_dates"] == [yesterday_iso]
+
+    # Às 21h (>= 20h), destila a nota de hoje (1x apenas)
+    res_night = asyncio.run(dreamer.run_daily_mood_distillation_cycle(current_hour=21))
+    assert res_night is not None
+    assert res_night["distilled_dates"] == [today_iso]

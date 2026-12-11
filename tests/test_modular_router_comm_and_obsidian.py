@@ -321,3 +321,51 @@ def test_daily_notes_freeform_prose_fallback(tmp_path: Path) -> None:
     assert snapshot.startswith("Daily(2026-12-02):")
     assert len(snapshot) <= 320
     assert "debugar Vulkan" in snapshot
+
+
+def test_cached_mood_snapshot_is_o1_and_client_strips_passive_daily_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from core.client import should_enable_tools, strip_passive_blocks
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    cfg_path = tmp_path / "obsidian_config.json"
+    cfg_path.write_text(json.dumps({"vault_path": str(vault)}), encoding="utf-8")
+
+    mood_cache = tmp_path / "daily_mood_cache.json"
+    mood_cache.write_text(
+        json.dumps(
+            {
+                "2026-12-09": {"mtime": 1.0, "mood": "focada", "energy": "7/10", "focus": "TCC"},
+                "2026-12-10": {"mtime": 2.0, "mood": "animada", "energy": "8/10", "focus": "RAG"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    graph = ObsidianGraphIndex(vault_path=vault, config_path=cfg_path, mood_cache_path=mood_cache)
+
+    def _forbidden_build_index():
+        raise AssertionError("get_cached_mood_snapshot não deve chamar build_index()!")
+
+    monkeypatch.setattr(graph, "build_index", _forbidden_build_index)
+
+    snap1 = graph.get_cached_mood_snapshot(max_chars=320, ttl_seconds=300.0)
+    assert "animada" in snap1
+    assert "2026-12-10" in snap1
+
+    # Hit de cache TTL em memória mesmo se o arquivo em disco sumir
+    mood_cache.unlink()
+    snap2 = graph.get_cached_mood_snapshot(max_chars=320, ttl_seconds=300.0)
+    assert snap2 == snap1
+
+    # strip_passive_blocks deve remover bloco passivo com palavras como "email" sem ativar tools
+    injected = (
+        "[Contexto Diário Recente (Obsidian — referência passiva)]: "
+        "Daily(2026-12-10): humor=calma | foco=ler email [Fim do Contexto Diário]\n\n"
+        "[Mensagem Atual do Usuário]:\nboa noite, tudo bem?"
+    )
+    assert strip_passive_blocks(injected) == "boa noite, tudo bem?"
+    assert should_enable_tools(injected) is False
+    assert should_enable_tools("checa minha nota diária no obsidian") is True

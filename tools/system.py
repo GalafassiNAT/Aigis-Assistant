@@ -1032,6 +1032,26 @@ async def write_aigis_brain_note(
     return json.dumps({"success": True, "path": str(saved)}, ensure_ascii=False)
 
 
+async def read_daily_notes_context(days: int = 3) -> str:
+    """Lê sob demanda as últimas `days` Daily Notes do Obsidian e o resumo de mood/energia."""
+    import asyncio as _asyncio
+
+    from perception.obsidian_graph import ObsidianGraphIndex
+
+    bounded_days = max(1, min(int(days), 14))
+    graph = ObsidianGraphIndex.get_instance()
+    window = await _asyncio.to_thread(graph.get_daily_notes_window, bounded_days)
+    snapshot = graph._format_mood_snapshot(window.get("weekly") or [], max_chars=320)
+    return json.dumps(
+        {
+            "daily": window.get("daily") or [],
+            "weekly": window.get("weekly") or [],
+            "mood_snapshot": snapshot,
+        },
+        ensure_ascii=False,
+    )
+
+
 async def manage_task_ledger(
     action: str,
     title: str = "",
@@ -1628,6 +1648,23 @@ WRITE_AIGIS_BRAIN_NOTE_SCHEMA = {
     },
 }
 
+READ_DAILY_NOTES_CONTEXT_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "read_daily_notes_context",
+        "description": "Lê sob demanda as últimas Daily Notes do Obsidian (humor, energia, foco, tarefas e reflexões) para consultas estilo RAG.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "days": {
+                    "type": "integer",
+                    "description": "Quantidade de dias recentes para consultar (entre 1 e 14; padrão: 3).",
+                },
+            },
+        },
+    },
+}
+
 AVAILABLE_TOOLS = {
     "list_files": list_files,
     "read_file": read_file,
@@ -1653,6 +1690,7 @@ AVAILABLE_TOOLS = {
     "search_obsidian_graph": search_obsidian_graph,
     "read_obsidian_note_with_links": read_obsidian_note_with_links,
     "write_aigis_brain_note": write_aigis_brain_note,
+    "read_daily_notes_context": read_daily_notes_context,
 }
 
 ALL_TOOL_SCHEMAS = [
@@ -1679,4 +1717,5 @@ ALL_TOOL_SCHEMAS = [
     SEARCH_OBSIDIAN_GRAPH_SCHEMA,
     READ_OBSIDIAN_NOTE_WITH_LINKS_SCHEMA,
     WRITE_AIGIS_BRAIN_NOTE_SCHEMA,
+    READ_DAILY_NOTES_CONTEXT_SCHEMA,
 ]

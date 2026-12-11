@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -138,6 +139,12 @@ class ObsidianGraphIndex:
             self.mood_cache_path = Path(mood_cache_env).expanduser()
         else:
             self.mood_cache_path = DEFAULT_MOOD_CACHE_PATH
+        self._mood_snapshot_cache: str = ""
+        self._mood_snapshot_ts: float = 0.0
+
+    def invalidate_mood_cache(self) -> None:
+        """Invalida o cache em memória do snapshot de humor diário."""
+        self._mood_snapshot_ts = 0.0
 
     @staticmethod
     def _extract_markdown_sections(body: str) -> dict[str, str]:
@@ -618,21 +625,19 @@ class ObsidianGraphIndex:
             "weekly": parsed,
         }
 
-    def compile_mood_snapshot(self, max_chars: int = 320) -> str:
-        """Compila resumo compacto (<= 80 tokens) do mood/energia recente sem inflar o prompt."""
-        win = self.get_daily_notes_window(days=7)
-        weekly = win["weekly"]
+    @staticmethod
+    def _format_mood_snapshot(weekly: list[dict[str, Any]], max_chars: int = 320) -> str:
+        """Formata o resumo compacto (<= max_chars) a partir de entradas semanais."""
         if not weekly:
             return ""
-
         latest = weekly[-1]
         parts: list[str] = [f"Daily({latest['date']}):"]
-        if latest["humor"]:
+        if latest.get("humor"):
             parts.append(f"humor={latest['humor']}")
-        if latest["energia"]:
+        if latest.get("energia"):
             parts.append(f"energia={latest['energia']}")
-        if latest["foco"]:
-            focus_line = " ".join(latest["foco"].splitlines())[:110]
+        if latest.get("foco"):
+            focus_line = " ".join(str(latest["foco"]).splitlines())[:110]
             parts.append(f"foco={focus_line}")
 
         weekly_moods = [
@@ -643,6 +648,61 @@ class ObsidianGraphIndex:
 
         text = " | ".join(parts)
         return text[: max(40, max_chars - 3)].rstrip() + "..." if len(text) > max_chars else text
+
+    def compile_mood_snapshot(self, max_chars: int = 320) -> str:
+        """Compila resumo compacto (<= 80 tokens) do mood/energia recente sem inflar o prompt."""
+        win = self.get_daily_notes_window(days=7)
+        return self._format_mood_snapshot(win["weekly"], max_chars=max_chars)
+
+    def get_cached_mood_snapshot(self, max_chars: int = 320, ttl_seconds: float = 300.0) -> str:
+        """Retorna snapshot de humor em O(1) com cache TTL (sem varrer o vault inteiro)."""
+        now = time.monotonic()
+        if self._mood_snapshot_ts > 0.0 and (now - self._mood_snapshot_ts) < ttl_seconds:
+            return self._mood_snapshot_cache
+
+        snapshot = ""
+        cache = self._load_daily_mood_cache()
+        if cache:
+            weekly_entries = [
+                {
+                    "date": k,
+                    "humor": str(cache[k].get("mood") or cache[k].get("summary") or "").strip(),
+                    "energia": str(cache[k].get("energy") or "").strip(),
+                    "foco": str(cache[k].get("focus") or "").strip(),
+                }
+                for k in sorted(cache.keys())[-4:]
+                if isinstance(cache[k], dict)
+            ]
+            snapshot = self._format_mood_snapshot(weekly_entries, max_chars=max_chars)
+        elif self.vault_path is not None:
+            daily_dir = self.vault_path / self.daily_notes_rel_path
+            if daily_dir.exists() and daily_dir.is_dir():
+                matched: list[tuple[str, Path]] = []
+                for p in daily_dir.glob("*.md"):
+                    if self._is_excluded(p):
+                        continue
+                    m = self.daily_notes_regex.match(p.stem) or re.match(r"^(\d{4}-\d{2}-\d{2})", p.stem)
+                    if m:
+                        matched.append((m.group(1), p))
+                matched.sort(key=lambda item: item[0])
+                latest_entries: list[dict[str, Any]] = []
+                for d_str, p in matched[-2:]:
+                    try:
+                        raw = p.read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        continue
+                    fm, body = self._parse_frontmatter(raw)
+                    heur = self._heuristic_daily_schema(list(fm.keys()), list(self._extract_markdown_sections(body).keys()))
+                    humor = next((fm[k] for k in heur["mood_keys"] if fm.get(k)), "")
+                    energia = next((fm[k] for k in heur["energy_keys"] if fm.get(k)), "")
+                    if not humor and not fm:
+                        humor = " ".join(body.strip().splitlines())[:180]
+                    latest_entries.append({"date": d_str, "humor": humor, "energia": energia, "foco": ""})
+                snapshot = self._format_mood_snapshot(latest_entries, max_chars=max_chars)
+
+        self._mood_snapshot_cache = snapshot
+        self._mood_snapshot_ts = now
+        return snapshot
 
     def write_aigis_brain_note(
         self,
