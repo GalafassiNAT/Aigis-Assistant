@@ -149,6 +149,7 @@ def search_tools(
             "success": True,
             "query": query,
             "matches": matches,
+            "usage_hint": "Dentro de run_sandbox, chame via call_tool('nome_da_tool', arg=valor). Nao use 'import tool' nem rede direta (requests/urllib).",
             "total_catalog": len(catalog),
         },
         ensure_ascii=False,
@@ -321,6 +322,8 @@ def run_sandbox(
                 proc.stdin.flush()
             elif kind == "done":
                 err = str(msg.get("error") or "").strip()
+                if "ModuleNotFoundError" in err and any(m in err for m in ("tool", "tools", "requests", "bs4", "httpx")):
+                    err += "\nDica: nao importe bibliotecas de tool/rede no sandbox; use call_tool('nome_da_tool', arg=valor)."
                 out = str(msg.get("output") or "")
                 if len(out) > max_output_chars:
                     out = out[:max_output_chars] + "\n...[truncado]"
