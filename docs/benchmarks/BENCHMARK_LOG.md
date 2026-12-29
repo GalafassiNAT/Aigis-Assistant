@@ -40,3 +40,20 @@ Métricas coletadas via [`tests/benchmark_system_awareness.py`](../../tests/benc
 | 2026-11-26 23:42:22 | `gemma-4-26b-a4b-it-qat-ud-q4_k_xl_cmoe-20_short` | `fa29cc0` | `q8_0 (cmoe=20)` | 7481.1 | 6656.8 ± 200.2 | **29.79 ± 0.16** | 7480.4 | 10154.5 | — | Phase 2 Hybrid CPU-MoE ablation: cpu_moe=20, short prompt (~60 tok) |
 | 2026-11-27 19:07:13 | `gemma-4-26b-a4b-it-qat-ud-q4_k_xl_cmoe-20_nothink` | `fa29cc0` | `q8_0 (cmoe=20_nothink)` | 10449.3 | 417.6 ± 4.8 | **27.98 ± 0.10** | 7639.5 | 9898.9 | — | Phase 2 Hybrid CPU-MoE ablation: cpu_moe=20, reasoning=off, full system.md |
 | 2026-11-27 19:07:42 | `gemma-4-26b-a4b-it-qat-ud-q4_k_xl_cmoe-20_nothink_short` | `fa29cc0` | `q8_0 (cmoe=20_nothink)` | 1536.3 | 803.5 ± 30.0 | **28.48 ± 0.13** | 7643.7 | 10182.4 | — | Phase 2 Hybrid CPU-MoE ablation: cpu_moe=20, reasoning=off, short prompt (~60 tok) |
+
+---
+
+## Fase 4 — Ablação de 6 Modelos & `ReAct (25 tools)` vs `Code Mode (bubblewrap, 2 tools)` (2026-12-29)
+
+Dados brutos: [`react_vs_codemode.jsonl`](react_vs_codemode.jsonl) (via [`tests/benchmark_react_vs_codemode.py`](../../tests/benchmark_react_vs_codemode.py)).
+
+| Modelo | Ctx / KV | Cold TTFT (`prompt_n`) | Warm TTFT (`w1 / w2`) | Decode (`tok/s`) | VRAM usada (Livre) | GTT (MiB) | ReAct (3) | Code Mode (3) | Notas |
+| :--- | :---: | :---: | :---: | ---: | ---: | ---: | :---: | :---: | :--- |
+| **`aigis-qwen35-4b`** (`UD-Q4_K_XL`, `2.8G`) | 16K / `q8_0` | 3796.5 ms (`1346t`) | 109.5 / 102.9 ms | **65.11** | **5232.8** (2943 livre) | 375.7 | `3/3` | **`3/3`** | Ultra-rápido; ideal para desktop/jogos paralelos |
+| **`qwen-coder`** (`Qwen2.5-7B-Q4_K_M`, `4.4G`) | 8K / `f16` | **2726.5 ms** (`1343t`) | 213.5 / **82.6 ms** | **51.94** | 6945.2 (1231 livre) | 249.3 | `2/3`\* | **`3/3`**\* | Baseline atual (`fast`); medido às 16:32 |
+| **`aigis-qwen3-8b`** (`IQ4_XS`, `4.3G`) | 8K / `f16` | 8356.8 ms (`1486t`) | 84.6 / **84.0 ms** | **50.47** | 7281.5 (895 livre) | 345.4 | `2/3` | **`3/3`** | Code Mode em `1.24–1.31 s`/step (mais rápido que 7B) |
+| **`aigis-qwen35-iq4`** (`9B IQ4_XS`, `4.9G`) | 16K / `q8_0` | 7361.7 ms (`1346t`) | 143.1 / 135.8 ms | **44.96** | **6856.2** (1320 livre) | 371.6 | `3/3` | **`3/3`** | **`+13.4%` `tok/s` e `-738 MiB` VRAM vs `UD-Q4_K_XL`** |
+| **`aigis-qwen35`** (`9B UD-Q4_K_XL`, `5.6G`) | 16K / `q8_0` | 5077.1 ms (`1199t`) | 145.8 / 137.9 ms | 39.65 | 7594.0 (582 livre) | 299.2 | `1/3`\* | `2/3`\* | Folga VRAM apertada; medido às 16:33 |
+| **`aigis-qwen36-moe`** (`35B-A3B UD-IQ4_XS`, `17G`) | 8K / `q8_0` | 20935.1 ms (`1346t`) | 437.0 / 438.7 ms | **26.36** | **6046.1** (2130 livre) | 435.7 | `3/3` | **`3/3`** | `n-cpu-moe=36`; **`+13.1%` vs `Qwen3-30B-A3B`** |
+
+> \* **Caveat metodológico:** `qwen-coder` e `aigis-qwen35` foram executados às `16:32–16:33` (24 tools, `12.262 chars`, `-92.03%`, pré-`83cf63a`); os 4 modelos novos rodaram às `20:10–20:13` (25 tools, `11.744 chars`, `-91.68%`, pós-`83cf63a` com `prompts/system.md` alinhado ao Code Mode). Métricas de `tok/s`/VRAM são diretamente comparáveis; para comparação estritamente controlada de acerto, re-executar `qwen-coder` no novo prompt.
