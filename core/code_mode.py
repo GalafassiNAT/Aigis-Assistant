@@ -82,6 +82,8 @@ _rpc_out = sys.__stdout__
 _rpc_in = sys.__stdin__
 _user_code = json.loads(_rpc_in.readline())["code"]
 
+_last_result = [None]
+
 def call_tool(name, **kwargs):
     _rpc_out.write(json.dumps({"__rpc__": "call", "name": name, "args": kwargs}, ensure_ascii=False) + "\n")
     _rpc_out.flush()
@@ -91,7 +93,8 @@ def call_tool(name, **kwargs):
     resp = json.loads(line)
     if not resp.get("ok"):
         raise RuntimeError(resp.get("error") or f"Erro ao chamar tool {name}")
-    return resp.get("result")
+    _last_result[0] = resp.get("result")
+    return _last_result[0]
 
 _buf = io.StringIO()
 _err = ""
@@ -101,7 +104,11 @@ try:
 except BaseException:
     _err = traceback.format_exc(limit=4)
 
-_rpc_out.write(json.dumps({"__rpc__": "done", "output": _buf.getvalue(), "error": _err}, ensure_ascii=False) + "\n")
+_out = _buf.getvalue()
+if not _out and not _err and _last_result[0] is not None:
+    _out = json.dumps(_last_result[0], ensure_ascii=False) if not isinstance(_last_result[0], str) else _last_result[0]
+
+_rpc_out.write(json.dumps({"__rpc__": "done", "output": _out, "error": _err}, ensure_ascii=False) + "\n")
 _rpc_out.flush()
 """
 

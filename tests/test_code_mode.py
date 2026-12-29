@@ -180,3 +180,17 @@ def test_code_mode_default_flag_and_client_stream_loop(monkeypatch: pytest.Monke
     # Ambas as chamadas mantêm CODE_MODE_TOOL_SCHEMAS -> zero KV Cache thrashing
     assert len(seen_tools) == 2
     assert all(t is CODE_MODE_TOOL_SCHEMAS for t in seen_tools)
+
+
+def test_run_sandbox_auto_captures_last_call_tool_without_print() -> None:
+    def _fake_exec(name: str, args: dict) -> dict:
+        return {"success": False, "error": "Erro HTTP 999 ao acessar a URL."}
+
+    res = run_sandbox(
+        "call_tool('fetch_url', url='https://example.com')",
+        tool_executor=_fake_exec,
+        allowed_tools={"fetch_url"},
+    )
+    assert res["success"] is True
+    assert res["tool_calls_made"] == 1
+    assert "HTTP 999" in res["output"]
