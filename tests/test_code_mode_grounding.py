@@ -39,6 +39,11 @@ def test_guard_catches_url_scrape_lie_and_fake_templates() -> None:
     # Depois que uma ferramenta executou de verdade, o guard não bloqueia
     assert evaluate_hallucination_guard(q, fake_promise, executed_tools_count=1, code_mode_on=True) is None
 
+    # Bloqueia impressão literal de call_tool(...) em texto sem executar run_sandbox
+    raw_block = "Vamos tentar isso?\n```python\ncall_tool('fetch_url', url='https://example.com')\n```"
+    d3 = evaluate_hallucination_guard("tenta ai", raw_block, executed_tools_count=0, code_mode_on=True)
+    assert d3 is not None and "run_sandbox" in d3
+
 
 def test_rag_retriever_labels_provenance_source_and_date() -> None:
     dt = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)  # noqa: UP017

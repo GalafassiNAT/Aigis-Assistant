@@ -258,6 +258,7 @@ def evaluate_hallucination_guard(
     )
 
     has_url = bool(re.search(r"https?://\S+", q_lower))
+    has_raw_call_tool = "call_tool(" in c_lower
     has_fake_template = bool(
         re.search(r"\[(?:informaç|informac|lista de|links para|detalhes sobre|inserir)", c_lower)
     )
@@ -279,6 +280,7 @@ def evaluate_hallucination_guard(
             or is_promising_or_simulating
             or is_claiming_done
             or is_hallucinating_email
+            or has_raw_call_tool
             or has_fake_template
             or (has_url and is_claiming_scrape_or_tool)
         )
@@ -286,6 +288,11 @@ def evaluate_hallucination_guard(
         return None
 
     if code_mode_on:
+        if has_raw_call_tool:
+            return (
+                "[Diretiva do Sistema]: Você imprimiu `call_tool(...)` como texto em vez de executar! "
+                "Não mostre o bloco de código para o usuário — chame a ferramenta `run_sandbox` agora com esse código."
+            )
         if has_url or has_fake_template or is_claiming_scrape_or_tool:
             return (
                 "[Diretiva do Sistema]: Nenhuma ferramenta foi executada! Não invente dados nem templates. "
