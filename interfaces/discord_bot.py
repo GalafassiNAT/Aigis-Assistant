@@ -26,6 +26,7 @@ from core.discord_hub import DiscordHub
 from core.model_router import LocalModelOfflineError
 from core.proactive_hub import ProactiveLifeHub
 from core.timeline import INBOX_DIR, SharedSession
+from memory.seed_loader import load_proactive_topics
 from memory.storage import MemoryStorage
 from perception.vision_service import VisionService, is_image_file
 
@@ -35,15 +36,8 @@ DISCORD_BOT_TOKEN = os.getenv("DISCORD_BOT_TOKEN", "")
 DISCORD_OWNER_ID = os.getenv("DISCORD_OWNER_ID", "")
 DEDICATED_CHANNEL_NAME = os.getenv("DISCORD_DEDICATED_CHANNEL", "test").lower()
 
-# Tópicos que disparam intervenção proativa do bot em canais gerais
-PROACTIVE_TOPICS = [
-    r"\baigis\b",
-    r"\bworld model\b",
-    r"\bagente[s]?\b",
-    r"\bmem[oó]ria\b",
-    r"\barquitetura\b",
-    r"\bbootstrap\b",
-]
+# Tópicos que disparam intervenção proativa do bot em canais gerais (configurável via .env/seed)
+PROACTIVE_TOPICS = load_proactive_topics()
 
 # Cache de sessões por canal/DM para manter contexto recente
 sessions: dict[int, ContextManager] = {}

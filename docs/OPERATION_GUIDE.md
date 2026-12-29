@@ -162,6 +162,8 @@ AIGIS_USER_SEED_PATH=data/user_seed.json
 AIGIS_HABITS_PATH=data/habits.json
 AIGIS_ACTIVITY_RULES_PATH=data/activity_rules.json
 PROJECTS_PATH=/caminho/para/seus/projetos
+# AIGIS_URGENT_EMAIL_KEYWORDS=importante,urgente,prioridade,alerta  # Opcional (sobrescreve user_seed.json)
+# AIGIS_PROACTIVE_TOPICS=\baigis\b                                 # Opcional: regex/termos separados por vírgula
 ```
 
 ---
@@ -174,8 +176,8 @@ O projeto utiliza o **Ruff** com regras estritas configuradas no `pyproject.toml
 # Instalar dependência OCR CPU caso necessário
 pip install rapidocr-onnxruntime
 
-# Testes de Visão, Roteamento, SystemAtlas, ActivityWatcher, Comunicação, Obsidian Graph, Seed, Normalizador TTS e Redis Streams
-python -m pytest tests/test_vision_and_router.py tests/test_temporal_and_atlas.py tests/test_messaging_and_providers.py tests/test_router_presets_and_dreamer.py tests/test_modular_router_comm_and_obsidian.py tests/test_generic_persona_habits_and_seed.py tests/test_text_normalizer.py -v
+# Testes (Visão, Roteamento, SystemAtlas, ActivityWatcher, Comunicação, Obsidian Graph, Seed, Normalizador TTS, Budget, Code Mode, RAG/Ontologia e Fachada de Tools)
+python -m pytest tests/test_vision_and_router.py tests/test_temporal_and_atlas.py tests/test_messaging_and_providers.py tests/test_router_presets_and_dreamer.py tests/test_modular_router_comm_and_obsidian.py tests/test_generic_persona_habits_and_seed.py tests/test_text_normalizer.py tests/test_client_budget_and_routing.py tests/test_code_mode.py tests/test_ontology_and_rag.py tests/test_tools_facade_and_config.py -v
 
 # Benchmark Fase 1 (latências fd/rg/psutil/TemporalStateLedger e 0-VRAM)
 python tests/benchmark_system_awareness.py
@@ -192,10 +194,11 @@ python -m ruff format core interfaces memory perception tools
 ## 5. Curadoria Contínua de Datasets & Estado da Persona
 
 A Aigis aprende e extrai dados de treinamento continuamente a partir do uso real sem exigir hardcodes de usuário no repositório:
-- **Semente Opcional & Hábitos Configuráveis (`config/user_seed.example.json` → `data/user_seed.json`, `data/habits.json`, `data/activity_rules.json`):** Arquivos privados e opcionais (listados no `.gitignore`). Se ausentes, a Aigis inicializa de forma neutra, descobre projetos Git em `PROJECTS_PATH` (`discover_local_projects`), extrai tags/hubs do Obsidian (`WorkspaceHub`) e aprende quem é o usuário organicamente via diálogo e conectores. Caso deseje pré-popular persona, hábitos e fatos iniciais no PostgreSQL: `python -m memory.seed_loader`.
+- **Semente Opcional, Hábitos & Gatilhos Configuráveis (`config/user_seed.example.json` → `data/user_seed.json`, `data/habits.json`, `data/activity_rules.json`):** Arquivos privados e opcionais (listados no `.gitignore`). Além de identidade, vocabulário, hábitos e fatos iniciais, `user_seed.json` (ou as envs `AIGIS_URGENT_EMAIL_KEYWORDS` / `AIGIS_PROACTIVE_TOPICS`) parametriza palavras-chave de e-mail urgente (`core/proactive_hub.py`, `tools/google_workspace.py`) e tópicos regex de intervenção proativa (`interfaces/discord_bot.py`). Se ausentes, a Aigis opera com padrões neutros, descobre projetos Git em `PROJECTS_PATH` (`discover_local_projects`), extrai tags/hubs do Obsidian (`WorkspaceHub`) e aprende organicamente via diálogo e conectores. Caso deseje pré-popular persona, hábitos e fatos iniciais no PostgreSQL: `python -m memory.seed_loader`.
+- **Ferramentas Modulares (`tools/system.py`):** Fachada retrocompatível expondo as 25 ferramentas (26 entradas em `AVAILABLE_TOOLS` com alias legado `remember_fact`) divididas por domínio em `tools/filesystem.py`, `tools/web_and_memory.py`, `tools/google_workspace.py` e `tools/perception_tools.py`.
 - **Normalização Vocal PT-BR Desacoplada (`core/text_normalizer.py`, `config/pronunciation_ptbr.json`):** Regras numéricas e soletrador algorítmico de siglas em módulo Python puro (`0% GPU`), com léxico base versionado e customizações privadas opcionais em `data/pronunciation_overrides.json` (`AIGIS_PRONUNCIATION_OVERRIDES_PATH`).
 - **Estado Dinâmico da Persona (`data/persona_state.json`):** Gerado localmente no primeiro boot; contém humor atual, afinidade, tratamento opcional (`honorific`) e vocabulário aprendido.
-- **Template Opcional de Daily Note (`docs/templates/daily_note_example.md`):** Esqueleto inicial recomendado para o Obsidian (a Aigis também suporta qualquer template customizado via descoberta única em `ObsidianGraphIndex.discover_daily_schema_once`, destila notas em prosa livre em `data/reflections/daily_mood_cache.json` após `IDLE_DAILY_MOOD_HOUR` via cache por `mtime`, injeta o snapshot O(1) em TTL no turno e expõe consulta RAG sob demanda via `read_daily_notes_context` nas 24 ferramentas).
+- **Template Opcional de Daily Note (`docs/templates/daily_note_example.md`):** Esqueleto inicial recomendado para o Obsidian (a Aigis também suporta qualquer template customizado via descoberta única em `ObsidianGraphIndex.discover_daily_schema_once`, destila notas em prosa livre em `data/reflections/daily_mood_cache.json` após `IDLE_DAILY_MOOD_HOUR` via cache por `mtime`, injeta o snapshot O(1) em TTL no turno e expõe consulta RAG sob demanda via `read_daily_notes_context` nas 25 ferramentas).
 - **Dataset SFT (`data/training/aigis_sft.jsonl`):** Conversas multi-turn de alta qualidade gravadas para supervised fine-tuning.
 - **Dataset DPO (`data/training/aigis_dpo.jsonl`):** Pares de preferência (`chosen`/`rejected`) capturados quando o usuário corrige a assistente.
 - Para detalhes sobre o processo de fine-tuning LoRA, consulte o [Plano de Fine-Tuning LoRA](LORA_FINETUNING_PLAN.md).

@@ -11,6 +11,15 @@
     "Vault"
   ],
   "relationship_summary": "Companheira técnica e assistente pessoal local.",
+  "urgent_email_keywords": [
+    "importante",
+    "urgente",
+    "prioridade",
+    "alerta"
+  ],
+  "proactive_topics": [
+    "\\baigis\\b"
+  ],
   "initial_habits": [
     {
       "id": "leitura_diaria",

@@ -411,8 +411,11 @@ class ProactiveLifeHub:
                 sender = em.get("sender", "Desconhecido")
                 snippet = em.get("snippet", "")
 
-                # Detecta se é alta prioridade ou email direto
-                is_urgent = any(k in subject.lower() for k in ("importante", "urgente", "vaga", "estágio", "estagio", "entrevista"))
+                # Detecta se é alta prioridade ou email direto (configurável via .env/seed)
+                from memory.seed_loader import load_urgent_email_keywords
+
+                urgent_kws = load_urgent_email_keywords()
+                is_urgent = any(k in subject.lower() for k in urgent_kws)
                 priority = "Alta" if is_urgent else "Normal"
 
                 payload = {

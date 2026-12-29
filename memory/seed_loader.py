@@ -24,6 +24,8 @@ from core.context import get_local_user
 
 DEFAULT_SEED_PATH = Path(os.getenv("AIGIS_USER_SEED_PATH", "data/user_seed.json"))
 DEFAULT_HABITS_PATH = Path(os.getenv("AIGIS_HABITS_PATH", "data/habits.json"))
+DEFAULT_URGENT_EMAIL_KEYWORDS: tuple[str, ...] = ("importante", "urgente", "prioridade", "alerta")
+DEFAULT_PROACTIVE_TOPICS: list[str] = [r"\baigis\b"]
 
 
 def _resolve_seed_path(seed_path: Path | None = None) -> Path:
@@ -142,6 +144,57 @@ def load_tracked_habits(
             seen_ids.add(norm["id"])
             normalized.append(norm)
     return normalized
+
+
+def load_urgent_email_keywords(seed_path: Path | None = None) -> tuple[str, ...]:
+    """Carrega palavras-chave de e-mail urgente: `.env` > semente opcional > padrão neutro."""
+    env_raw = (os.getenv("AIGIS_URGENT_EMAIL_KEYWORDS") or "").strip()
+    if env_raw:
+        items = tuple(dict.fromkeys(k.strip().lower() for k in env_raw.split(",") if k.strip()))
+        if items:
+            return items
+
+    seed = load_user_seed(seed_path)
+    raw = seed.get("urgent_email_keywords")
+    if isinstance(raw, list):
+        items = tuple(dict.fromkeys(str(k).strip().lower() for k in raw if str(k).strip()))
+        if items:
+            return items
+
+    return DEFAULT_URGENT_EMAIL_KEYWORDS
+
+
+def load_proactive_topics(seed_path: Path | None = None) -> list[str]:
+    """Carrega padrões regex de intervenção proativa: `.env` > semente opcional > padrão neutro."""
+    import re
+
+    def _sanitize(patterns: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for p in patterns:
+            pat = p.strip()
+            if not pat:
+                continue
+            try:
+                re.compile(pat)
+                cleaned.append(pat)
+            except re.error:
+                cleaned.append(re.escape(pat))
+        return list(dict.fromkeys(cleaned))
+
+    env_raw = (os.getenv("AIGIS_PROACTIVE_TOPICS") or "").strip()
+    if env_raw:
+        items = _sanitize(env_raw.split(","))
+        if items:
+            return items
+
+    seed = load_user_seed(seed_path)
+    raw = seed.get("proactive_topics")
+    if isinstance(raw, list):
+        items = _sanitize([str(x) for x in raw])
+        if items:
+            return items
+
+    return list(DEFAULT_PROACTIVE_TOPICS)
 
 
 async def apply_seed_to_memory(
