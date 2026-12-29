@@ -1670,6 +1670,34 @@ READ_DAILY_NOTES_CONTEXT_SCHEMA = {
     },
 }
 
+async def get_workspace_snapshot() -> str:
+    """Retorna o snapshot atual de projetos Git, Daily Note mais recente e tópicos/hubs do Obsidian."""
+    try:
+        from core.bus import EventBus
+        from core.workspace_hub import WorkspaceHub
+
+        cached = await EventBus.get_instance().get_state("user_workspace_context")
+        if isinstance(cached, dict) and cached.get("summary_text"):
+            return json.dumps({"success": True, **cached}, ensure_ascii=False)
+        snap = await asyncio.to_thread(WorkspaceHub().build_workspace_snapshot)
+        return json.dumps({"success": True, **snap}, ensure_ascii=False)
+    except Exception as e:  # noqa: BLE001
+        return json.dumps({"success": False, "error": str(e)}, ensure_ascii=False)
+
+
+GET_WORKSPACE_SNAPSHOT_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "get_workspace_snapshot",
+        "description": (
+            "Consulta o snapshot atual do workspace do usuário: repositórios Git ativos, "
+            "última Daily Note e tópicos/hubs descobertos no grafo do Obsidian."
+        ),
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+}
+
+
 AVAILABLE_TOOLS = {
     "list_files": list_files,
     "read_file": read_file,
@@ -1696,6 +1724,7 @@ AVAILABLE_TOOLS = {
     "read_obsidian_note_with_links": read_obsidian_note_with_links,
     "write_aigis_brain_note": write_aigis_brain_note,
     "read_daily_notes_context": read_daily_notes_context,
+    "get_workspace_snapshot": get_workspace_snapshot,
 }
 
 ALL_TOOL_SCHEMAS = [
@@ -1723,4 +1752,5 @@ ALL_TOOL_SCHEMAS = [
     READ_OBSIDIAN_NOTE_WITH_LINKS_SCHEMA,
     WRITE_AIGIS_BRAIN_NOTE_SCHEMA,
     READ_DAILY_NOTES_CONTEXT_SCHEMA,
+    GET_WORKSPACE_SNAPSHOT_SCHEMA,
 ]

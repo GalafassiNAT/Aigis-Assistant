@@ -32,13 +32,18 @@ class MemoryRecord(BaseModel):
 
 
 class KnowledgeTriplet(BaseModel):
-    """Representa uma relação atômica no Grafo de Conhecimento."""
+    """Representa uma relação atômica bi-temporal no Grafo de Conhecimento."""
 
     id: int
     user_id: str = "local:owner"
     subject: str
     predicate: str
     object: str
+    valid_from: datetime | None = None
+    valid_to: datetime | None = None
+    confidence: float = 1.0
+    source: str = "dialogue"
+    raw_predicate: str = ""
     created_at: datetime | None = None
 
 
@@ -109,6 +114,43 @@ class MemoryStorage:
     def __init__(self, db_url: str = DEFAULT_DB_URL):
         self.db_url = db_url
         self._temporal_tables_ready = False
+        self._rag_schema_ready = False
+
+    def _sync_ensure_rag_schema(self) -> None:
+        if self._rag_schema_ready:
+            return
+        with self._get_connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                ALTER TABLE knowledge_triplets
+                    ADD COLUMN IF NOT EXISTS valid_from TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+                    ADD COLUMN IF NOT EXISTS valid_to TIMESTAMP WITH TIME ZONE NULL,
+                    ADD COLUMN IF NOT EXISTS confidence FLOAT DEFAULT 1.0,
+                    ADD COLUMN IF NOT EXISTS source VARCHAR(40) DEFAULT 'dialogue',
+                    ADD COLUMN IF NOT EXISTS raw_predicate VARCHAR(255) DEFAULT '';
+                """
+            )
+            cur.execute(
+                "CREATE INDEX IF NOT EXISTS idx_triplets_active ON knowledge_triplets(user_id, valid_to);"
+            )
+            cur.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_memories_tsv ON memories
+                USING gin (to_tsvector('portuguese', content));
+                """
+            )
+            cur.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_triplets_tsv ON knowledge_triplets
+                USING gin (to_tsvector('portuguese', subject || ' ' || predicate || ' ' || object));
+                """
+            )
+            conn.commit()
+        self._rag_schema_ready = True
+
+    async def ensure_rag_schema(self) -> None:
+        """Aplica migração idempotente bi-temporal e índices GIN `tsvector` PT-BR."""
+        await asyncio.to_thread(self._sync_ensure_rag_schema)
 
     def _get_connection(self):
         conn = psycopg.connect(self.db_url, connect_timeout=2)
@@ -199,40 +241,153 @@ class MemoryStorage:
             self._sync_search_memories, query_embedding, limit, min_similarity, user_id
         )
 
-    # --- GRAFO DE CONHECIMENTO (TRIPLETOS) ---
-
-    def _sync_add_triplet(self, subject: str, predicate: str, object_: str, user_id: str) -> int:
+    def _sync_search_memories_lexical(
+        self,
+        query: str,
+        limit: int = 6,
+        user_id: str = "local:owner",
+    ) -> list[MemoryRecord]:
+        self._sync_ensure_rag_schema()
+        clean_q = (query or "").strip()
+        if not clean_q:
+            return []
         with self._get_connection() as conn, conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO knowledge_triplets (subject, predicate, object, user_id)
-                VALUES (%s, %s, %s, %s)
+                SELECT id, content, metadata,
+                       ts_rank_cd(to_tsvector('portuguese', content), plainto_tsquery('portuguese', %s)) AS rank,
+                       created_at, user_id
+                FROM memories
+                WHERE (user_id = %s OR user_id = 'local:owner')
+                  AND to_tsvector('portuguese', content) @@ plainto_tsquery('portuguese', %s)
+                ORDER BY rank DESC, created_at DESC
+                LIMIT %s;
+                """,
+                (clean_q, user_id, clean_q, limit),
+            )
+            rows = cur.fetchall()
+            results = []
+            for row in rows:
+                meta = row[2] if isinstance(row[2], dict) else json.loads(row[2] or "{}")
+                results.append(
+                    MemoryRecord(
+                        id=row[0],
+                        content=row[1],
+                        metadata=meta,
+                        similarity=float(row[3]) if row[3] is not None else 0.0,
+                        created_at=row[4],
+                        user_id=row[5] or user_id,
+                    )
+                )
+            return results
+
+    async def search_memories_lexical(
+        self,
+        query: str,
+        limit: int = 6,
+        user_id: str = "local:owner",
+    ) -> list[MemoryRecord]:
+        """Busca lexical BM25/`tsvector` em português nas memórias persistentes."""
+        return await asyncio.to_thread(self._sync_search_memories_lexical, query, limit, user_id)
+
+    # --- GRAFO DE CONHECIMENTO (TRIPLETOS) ---
+
+    def _sync_add_triplet(
+        self,
+        subject: str,
+        predicate: str,
+        object_: str,
+        user_id: str,
+        confidence: float = 1.0,
+        source: str = "dialogue",
+        supersede: bool = True,
+    ) -> int:
+        from memory.ontology import normalize_triplet, should_supersede
+
+        self._sync_ensure_rag_schema()
+        subj, canon_pred, obj, raw_pred = normalize_triplet(subject, predicate, object_)
+        with self._get_connection() as conn, conn.cursor() as cur:
+            if supersede and should_supersede(canon_pred):
+                cur.execute(
+                    """
+                    UPDATE knowledge_triplets
+                    SET valid_to = CURRENT_TIMESTAMP
+                    WHERE user_id = %s
+                      AND LOWER(subject) = LOWER(%s)
+                      AND predicate = %s
+                      AND LOWER(object) <> LOWER(%s)
+                      AND valid_to IS NULL;
+                    """,
+                    (user_id, subj, canon_pred, obj),
+                )
+            cur.execute(
+                """
+                INSERT INTO knowledge_triplets
+                    (subject, predicate, object, user_id, confidence, source, raw_predicate)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
                 RETURNING id;
                 """,
-                (subject.strip(), predicate.strip(), object_.strip(), user_id),
+                (subj, canon_pred, obj, user_id, float(confidence), source, raw_pred),
             )
             triplet_id = cur.fetchone()[0]
             conn.commit()
             return triplet_id
 
     async def add_triplet(
-        self, subject: str, predicate: str, object_: str, user_id: str = "local:owner"
+        self,
+        subject: str,
+        predicate: str,
+        object_: str,
+        user_id: str = "local:owner",
+        confidence: float = 1.0,
+        source: str = "dialogue",
+        supersede: bool = True,
     ) -> int:
-        """Adiciona um fato estruturado ao grafo atrelado ao usuário."""
-        return await asyncio.to_thread(self._sync_add_triplet, subject, predicate, object_, user_id)
+        """Adiciona fato bi-temporal normalizado pela micro-ontologia."""
+        return await asyncio.to_thread(
+            self._sync_add_triplet, subject, predicate, object_, user_id, confidence, source, supersede
+        )
 
     def _sync_add_triplets(self, triplets: list[dict], user_id: str) -> list[int]:
-        """Grava múltiplos fatos em uma única transação atômica."""
+        """Grava múltiplos fatos normalizados em uma única transação atômica."""
+        from memory.ontology import normalize_triplet, should_supersede
+
+        self._sync_ensure_rag_schema()
         ids = []
         with self._get_connection() as conn, conn.cursor() as cur:
             for t in triplets:
+                subj, canon_pred, obj, raw_pred = normalize_triplet(
+                    t["subject"], t["predicate"], t["object"]
+                )
+                if should_supersede(canon_pred):
+                    cur.execute(
+                        """
+                        UPDATE knowledge_triplets
+                        SET valid_to = CURRENT_TIMESTAMP
+                        WHERE user_id = %s
+                          AND LOWER(subject) = LOWER(%s)
+                          AND predicate = %s
+                          AND LOWER(object) <> LOWER(%s)
+                          AND valid_to IS NULL;
+                        """,
+                        (user_id, subj, canon_pred, obj),
+                    )
                 cur.execute(
                     """
-                    INSERT INTO knowledge_triplets (subject, predicate, object, user_id)
-                    VALUES (%s, %s, %s, %s)
+                    INSERT INTO knowledge_triplets
+                        (subject, predicate, object, user_id, confidence, source, raw_predicate)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     RETURNING id;
                     """,
-                    (t["subject"].strip(), t["predicate"].strip(), t["object"].strip(), user_id),
+                    (
+                        subj,
+                        canon_pred,
+                        obj,
+                        user_id,
+                        float(t.get("confidence", 1.0)),
+                        str(t.get("source", "dialogue")),
+                        raw_pred,
+                    ),
                 )
                 ids.append(cur.fetchone()[0])
             conn.commit()
@@ -242,18 +397,35 @@ class MemoryStorage:
         """Adiciona uma lista de fatos estruturados de uma só vez."""
         return await asyncio.to_thread(self._sync_add_triplets, triplets, user_id)
 
-    def _sync_search_triplets(self, keyword: str, user_id: str) -> list[KnowledgeTriplet]:
-        pattern = f"%{keyword.strip()}%"
+    def _sync_search_triplets_lexical(
+        self,
+        query: str,
+        limit: int = 8,
+        user_id: str = "local:owner",
+        include_expired: bool = False,
+    ) -> list[KnowledgeTriplet]:
+        self._sync_ensure_rag_schema()
+        clean_q = (query or "").strip()
+        if not clean_q:
+            return []
+        active_clause = "" if include_expired else "AND valid_to IS NULL"
         with self._get_connection() as conn, conn.cursor() as cur:
             cur.execute(
-                """
-                SELECT id, subject, predicate, object, created_at, user_id
+                f"""
+                SELECT id, subject, predicate, object, created_at, user_id,
+                       valid_from, valid_to, confidence, source, raw_predicate
                 FROM knowledge_triplets
                 WHERE (user_id = %s OR user_id = 'local:owner')
-                  AND (subject ILIKE %s OR predicate ILIKE %s OR object ILIKE %s)
-                ORDER BY created_at DESC;
+                  {active_clause}
+                  AND to_tsvector('portuguese', subject || ' ' || predicate || ' ' || object)
+                      @@ plainto_tsquery('portuguese', %s)
+                ORDER BY ts_rank_cd(
+                    to_tsvector('portuguese', subject || ' ' || predicate || ' ' || object),
+                    plainto_tsquery('portuguese', %s)
+                ) DESC, confidence DESC, created_at DESC
+                LIMIT %s;
                 """,
-                (user_id, pattern, pattern, pattern),
+                (user_id, clean_q, clean_q, limit),
             )
             rows = cur.fetchall()
             return [
@@ -264,23 +436,40 @@ class MemoryStorage:
                     object=r[3],
                     created_at=r[4],
                     user_id=r[5] or user_id,
+                    valid_from=r[6],
+                    valid_to=r[7],
+                    confidence=float(r[8] if r[8] is not None else 1.0),
+                    source=r[9] or "dialogue",
+                    raw_predicate=r[10] or "",
                 )
                 for r in rows
             ]
 
-    async def search_triplets(
-        self, keyword: str, user_id: str = "local:owner"
+    async def search_triplets_lexical(
+        self,
+        query: str,
+        limit: int = 8,
+        user_id: str = "local:owner",
+        include_expired: bool = False,
     ) -> list[KnowledgeTriplet]:
-        """Busca relações no grafo que contenham a palavra-chave informada para o usuário."""
-        return await asyncio.to_thread(self._sync_search_triplets, keyword, user_id)
+        """Busca lexical indexada (`tsvector` PT-BR) apenas em fatos ativos do grafo."""
+        return await asyncio.to_thread(
+            self._sync_search_triplets_lexical, query, limit, user_id, include_expired
+        )
 
-    def _sync_get_all_triplets(self, user_id: str) -> list[KnowledgeTriplet]:
+    def _sync_get_all_triplets(
+        self, user_id: str, include_expired: bool = False
+    ) -> list[KnowledgeTriplet]:
+        self._sync_ensure_rag_schema()
+        active_clause = "" if include_expired else "AND valid_to IS NULL"
         with self._get_connection() as conn, conn.cursor() as cur:
             cur.execute(
-                """
-                SELECT id, subject, predicate, object, created_at, user_id
+                f"""
+                SELECT id, subject, predicate, object, created_at, user_id,
+                       valid_from, valid_to, confidence, source, raw_predicate
                 FROM knowledge_triplets
                 WHERE (user_id = %s OR user_id = 'local:owner')
+                  {active_clause}
                 ORDER BY id ASC;
                 """,
                 (user_id,),
@@ -294,13 +483,20 @@ class MemoryStorage:
                     object=r[3],
                     created_at=r[4],
                     user_id=r[5] or user_id,
+                    valid_from=r[6],
+                    valid_to=r[7],
+                    confidence=float(r[8] if r[8] is not None else 1.0),
+                    source=r[9] or "dialogue",
+                    raw_predicate=r[10] or "",
                 )
                 for r in rows
             ]
 
-    async def get_all_triplets(self, user_id: str = "local:owner") -> list[KnowledgeTriplet]:
-        """Retorna todos os fatos do grafo associados ao usuário."""
-        return await asyncio.to_thread(self._sync_get_all_triplets, user_id)
+    async def get_all_triplets(
+        self, user_id: str = "local:owner", include_expired: bool = False
+    ) -> list[KnowledgeTriplet]:
+        """Retorna fatos do grafo (por padrão apenas ativos, `valid_to IS NULL`)."""
+        return await asyncio.to_thread(self._sync_get_all_triplets, user_id, include_expired)
 
     # --- PERFIL DO USUÁRIO & DINÂMICA SOCIAL ---
 

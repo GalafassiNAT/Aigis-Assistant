@@ -11,15 +11,24 @@ CREATE TABLE IF NOT EXISTS memories (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- Tabela de fatos do Grafo de Conhecimento
+-- Tabela de fatos do Grafo de Conhecimento (Bi-Temporal + Micro-Ontologia)
 CREATE TABLE IF NOT EXISTS knowledge_triplets (
     id SERIAL PRIMARY KEY,
     user_id VARCHAR(100) DEFAULT 'local:owner',
     subject VARCHAR(255) NOT NULL,
     predicate VARCHAR(255) NOT NULL,
     object VARCHAR(255) NOT NULL,
+    valid_from TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    valid_to TIMESTAMP WITH TIME ZONE NULL,
+    confidence FLOAT DEFAULT 1.0,
+    source VARCHAR(40) DEFAULT 'dialogue',
+    raw_predicate VARCHAR(255) DEFAULT '',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX IF NOT EXISTS idx_triplets_active ON knowledge_triplets(user_id, valid_to);
+CREATE INDEX IF NOT EXISTS idx_triplets_tsv ON knowledge_triplets
+USING gin (to_tsvector('portuguese', subject || ' ' || predicate || ' ' || object));
 
 -- Tabela de Perfis Psicológicos, Hábitos e Dinâmica Social
 CREATE TABLE IF NOT EXISTS user_profiles (
@@ -61,6 +70,11 @@ CREATE TABLE IF NOT EXISTS memory_worker_state (
 CREATE INDEX IF NOT EXISTS memories_embedding_idx 
 ON memories 
 USING hnsw (embedding vector_cosine_ops);
+
+-- Índice GIN lexical em português para busca híbrida BM25/tsvector + RRF
+CREATE INDEX IF NOT EXISTS idx_memories_tsv
+ON memories
+USING gin (to_tsvector('portuguese', content));
 
 -- Tabela de Sessões de Atividade (Desktop Hyprland IPC + Mobile)
 CREATE TABLE IF NOT EXISTS activity_sessions (
