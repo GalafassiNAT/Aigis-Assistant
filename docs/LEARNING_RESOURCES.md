@@ -100,3 +100,5 @@ Este documento reúne os principais **artigos científicos seminais (*papers*)**
     - **Reciprocal Rank Fusion (Cormack et al., SIGIR 2009):** fusão lexical (`tsvector`/BM25) + semântica (`pgvector` HNSW) sem calibração frágil de scores.
     - **Generative Agents (Park et al., `arXiv:2304.03442`):** recuperação *Recency × Relevance × Importance* para assistentes com memória contínua e personalidade ([arxiv.org/abs/2304.03442](https://arxiv.org/abs/2304.03442)).
     - **Berkeley Function Calling Leaderboard (BFCL v3/v4):** benchmark de *tool calling* *single-turn* e *multi-turn*.
+    - **Zep: A Temporal Knowledge Graph Architecture for Agent Memory (Rasmussen et al., `arXiv:2501.13956`):** grafos bi-temporais (`valid_from` / `valid_to`) para atualização histórica de fatos sem perder proveniência ([arxiv.org/abs/2501.13956](https://arxiv.org/abs/2501.13956)).
+    - **Ontology Engineering 101 (Noy & McGuinness, Stanford):** modelagem de taxonomia mínima (*light schema*) vs ontologias OWL rígidas.

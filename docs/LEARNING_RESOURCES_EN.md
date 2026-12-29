@@ -100,3 +100,5 @@ This document compiles the foundational **research papers**, **reference books**
     - **Reciprocal Rank Fusion (Cormack et al., SIGIR 2009):** rank-based fusion of lexical (`tsvector`/BM25) and semantic (`pgvector` HNSW) retrieval without score-scale tuning.
     - **Generative Agents (Park et al., `arXiv:2304.03442`):** *Recency × Relevance × Importance* scoring for personality-aware memory retrieval ([arxiv.org/abs/2304.03442](https://arxiv.org/abs/2304.03442)).
     - **Berkeley Function Calling Leaderboard (BFCL v3/v4):** standard *single-turn* and *multi-turn* tool-calling benchmark.
+    - **Zep: A Temporal Knowledge Graph Architecture for Agent Memory (Rasmussen et al., `arXiv:2501.13956`):** bi-temporal knowledge graphs (`valid_from` / `valid_to`) for evolving facts without losing history ([arxiv.org/abs/2501.13956](https://arxiv.org/abs/2501.13956)).
+    - **Ontology Engineering 101 (Noy & McGuinness, Stanford):** classical guide favoring minimal schemas over over-formalized OWL ontologies.
