@@ -102,3 +102,5 @@ Este documento reúne os principais **artigos científicos seminais (*papers*)**
     - **Berkeley Function Calling Leaderboard (BFCL v3/v4):** benchmark de *tool calling* *single-turn* e *multi-turn*.
     - **Zep: A Temporal Knowledge Graph Architecture for Agent Memory (Rasmussen et al., `arXiv:2501.13956`):** grafos bi-temporais (`valid_from` / `valid_to`) para atualização histórica de fatos sem perder proveniência ([arxiv.org/abs/2501.13956](https://arxiv.org/abs/2501.13956)).
     - **Ontology Engineering 101 (Noy & McGuinness, Stanford):** modelagem de taxonomia mínima (*light schema*) vs ontologias OWL rígidas.
+    - **Complementary Learning Systems (McClelland et al., 1995) & Titans (`arXiv:2501.00663`):** dualidade hipocampo/neocórtex e memória neural atualizada em tempo de teste ([arxiv.org/abs/2501.00663](https://arxiv.org/abs/2501.00663)).
+    - **Transformers Learn In-Context by Gradient Descent (von Oswald et al., `arXiv:2212.07677`):** relação matemática entre *contexto* e adaptação implícita de pesos ([arxiv.org/abs/2212.07677](https://arxiv.org/abs/2212.07677)).

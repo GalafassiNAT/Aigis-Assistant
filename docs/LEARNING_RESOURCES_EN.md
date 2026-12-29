@@ -102,3 +102,5 @@ This document compiles the foundational **research papers**, **reference books**
     - **Berkeley Function Calling Leaderboard (BFCL v3/v4):** standard *single-turn* and *multi-turn* tool-calling benchmark.
     - **Zep: A Temporal Knowledge Graph Architecture for Agent Memory (Rasmussen et al., `arXiv:2501.13956`):** bi-temporal knowledge graphs (`valid_from` / `valid_to`) for evolving facts without losing history ([arxiv.org/abs/2501.13956](https://arxiv.org/abs/2501.13956)).
     - **Ontology Engineering 101 (Noy & McGuinness, Stanford):** classical guide favoring minimal schemas over over-formalized OWL ontologies.
+    - **Complementary Learning Systems (McClelland et al., 1995) & Titans (`arXiv:2501.00663`):** hippocampus/neocortex duality and test-time neural memory updates ([arxiv.org/abs/2501.00663](https://arxiv.org/abs/2501.00663)).
+    - **Transformers Learn In-Context by Gradient Descent (von Oswald et al., `arXiv:2212.07677`):** mathematical link between in-context learning and implicit gradient descent ([arxiv.org/abs/2212.07677](https://arxiv.org/abs/2212.07677)).

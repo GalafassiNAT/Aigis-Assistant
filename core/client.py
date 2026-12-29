@@ -13,6 +13,12 @@ from dotenv import load_dotenv
 from loguru import logger
 from openai import APIConnectionError, AsyncOpenAI, BadRequestError
 
+from core.code_mode import (
+    CODE_MODE_TOOL_SCHEMAS,
+    make_async_safe_executor,
+    run_sandbox,
+    search_tools,
+)
 from core.model_router import (
     LocalModelOfflineError,
     ModelRouter,
@@ -195,6 +201,38 @@ def _compose_system_prompt(seed_path: Path | None = None) -> str:
         )
 
     return base.rstrip() + "\n\n# Contexto Local Inicial (Estático no Boot)\n" + "\n".join(lines) + "\n"
+
+
+def is_code_mode_enabled() -> bool:
+    """Define se o Code Mode (`search_tools` + `run_sandbox` via bubblewrap) está ativo por padrão."""
+    raw = os.getenv("AIGIS_CODE_MODE", "true").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def _extract_stream_result(
+    content_parts: list[str],
+    tc_map: dict[int, dict[str, Any]],
+) -> tuple[str | None, dict[str, Any] | None, str | None, str]:
+    """Reconstrói `(func_name, func_args, tool_id, content)` a partir de chunks streaming OpenAI."""
+    content = "".join(content_parts)
+    if tc_map:
+        first_idx = min(tc_map.keys())
+        tc = tc_map[first_idx]
+        raw_args = tc.get("arguments") or "{}"
+        try:
+            args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
+        except Exception:  # noqa: BLE001
+            args = {}
+        if tc.get("name"):
+            return str(tc["name"]), args, str(tc.get("id") or "call_0"), content
+
+    class _MsgStub:
+        def __init__(self, text: str) -> None:
+            self.tool_calls = None
+            self.content = text
+
+    name, args, tid = extrair_tool_call(_MsgStub(content))
+    return name, args, tid, content
 
 
 def load_system_prompt(force_reload: bool = False, seed_path: Path | None = None) -> str:
@@ -807,11 +845,15 @@ async def chat(
             return f"☁️ *[Fallback externo: {current_route.reason}]*\n\n"
         return None
 
-    # Detecta se o turno atual exige esquemas de ferramentas usando apenas a intenção limpa do usuário
+    # Detecta se o turno atual usa Code Mode (padrão always-on, ~244 tok, zero KV thrashing) ou ReAct legado
     user_query = clean_user_query
-    active_tools = ALL_TOOL_SCHEMAS if should_enable_tools(raw_user_query, payload_messages) else None
+    code_mode_on = is_code_mode_enabled()
+    if code_mode_on:
+        active_tools: list[dict] | None = CODE_MODE_TOOL_SCHEMAS
+    else:
+        active_tools = ALL_TOOL_SCHEMAS if should_enable_tools(raw_user_query, payload_messages) else None
 
-    # Se não houver ferramentas ativas, faz streaming imediato desde o início
+    # No modo ReAct legado sem ferramentas ativas, faz streaming imediato desde o início
     if active_tools is None:
         stream, route = await _create_completion_with_failover(
             router=router,
@@ -832,21 +874,99 @@ async def chat(
                 pass
         return
 
-    # 2. Loop de raciocínio (ReAct) com ferramentas ativas
-    for _ in range(max_tool_steps):
-        response, route = await _create_completion_with_failover(
-            router=router,
-            route=route,
-            payload_messages=payload_messages,
-            tools=active_tools,
-            stream=False,
-        )
+    valid_tool_names = {"search_tools", "run_sandbox"} if code_mode_on else set(AVAILABLE_TOOLS.keys())
+    effective_max_steps = max(max_tool_steps, 4) if code_mode_on else max_tool_steps
+    running_loop = asyncio.get_running_loop()
 
-        response_message = response.choices[0].message
-        func_name, func_args, tool_id = extrair_tool_call(response_message)
+    # 2. Loop de raciocínio (Code Mode always-on com streaming ou ReAct legado)
+    for _ in range(effective_max_steps):
+        if code_mode_on:
+            # Mantém `tools=CODE_MODE_TOOL_SCHEMAS` sempre igual e faz streaming direto em respostas sem tool call
+            stream, route = await _create_completion_with_failover(
+                router=router,
+                route=route,
+                payload_messages=payload_messages,
+                tools=active_tools,
+                stream=True,
+            )
+            content_parts: list[str] = []
+            tc_map: dict[int, dict[str, Any]] = {}
+            pending_buf = ""
+            streaming_text = False
+            saw_tool_call = False
+            t_req = time.perf_counter()
+            t_first: float | None = None
 
-        if not func_name or func_name not in AVAILABLE_TOOLS:
+            async for chunk in stream:
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                if getattr(delta, "tool_calls", None):
+                    saw_tool_call = True
+                    for tc_delta in delta.tool_calls:
+                        idx = int(getattr(tc_delta, "index", 0) or 0)
+                        entry = tc_map.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                        if getattr(tc_delta, "id", None):
+                            entry["id"] = tc_delta.id
+                        fn_d = getattr(tc_delta, "function", None)
+                        if fn_d is not None:
+                            if getattr(fn_d, "name", None):
+                                entry["name"] += fn_d.name
+                            if getattr(fn_d, "arguments", None):
+                                entry["arguments"] += fn_d.arguments
+                    continue
+
+                tok = getattr(delta, "content", None) or ""
+                if not tok:
+                    continue
+                if t_first is None:
+                    t_first = (time.perf_counter() - t_req) * 1000
+                content_parts.append(tok)
+                if saw_tool_call:
+                    continue
+                if streaming_text:
+                    yield tok
+                else:
+                    pending_buf += tok
+                    stripped = pending_buf.lstrip()
+                    # Segura apenas poucos chars iniciais para não vazar `<tool_call>`/`<function` no chat
+                    if stripped.startswith("<"):
+                        continue
+                    if len(stripped) >= 12 or ("\n" in stripped and not stripped.startswith("{")):
+                        badge = _maybe_badge(route)
+                        if badge:
+                            yield badge
+                        streaming_text = True
+                        yield pending_buf
+                        pending_buf = ""
+
+            func_name, func_args, tool_id, conteudo = _extract_stream_result(content_parts, tc_map)
+            if t_first is not None and not saw_tool_call:
+                dt_s = max(time.perf_counter() - t_req, 1e-6)
+                logger.debug(
+                    f"[CodeModeStream] TTFT={t_first:.1f}ms total={dt_s * 1000:.1f}ms model={route.model}"
+                )
+
+            if streaming_text and (not func_name or func_name not in valid_tool_names):
+                if route.provider == "local" and system_prefix_prompt:
+                    try:
+                        await router.maybe_save_prefix_kv(route.model, system_prefix_prompt)
+                    except Exception:
+                        pass
+                return
+        else:
+            response, route = await _create_completion_with_failover(
+                router=router,
+                route=route,
+                payload_messages=payload_messages,
+                tools=active_tools,
+                stream=False,
+            )
+            response_message = response.choices[0].message
+            func_name, func_args, tool_id = extrair_tool_call(response_message)
             conteudo = response_message.content or ""
+
+        if not func_name or func_name not in valid_tool_names:
             conteudo_lower = conteudo.lower()
 
             has_email_negation = any(
@@ -910,7 +1030,24 @@ async def chat(
             )
 
             if should_intercept:
-                if is_asking_to_read_email:
+                if code_mode_on:
+                    if is_asking_to_read_email:
+                        directive = (
+                            "[Diretiva do Sistema]: Nenhuma ferramenta foi executada! Use `run_sandbox` com "
+                            "`call_tool('read_email_body', subject_query=...)` (ou `search_tools('email')` primeiro) "
+                            "para obter o conteúdo real sem inventar."
+                        )
+                    elif is_asking_to_create_or_delete:
+                        directive = (
+                            "[Diretiva do Sistema]: Nenhuma ferramenta foi executada! Use `search_tools` e `run_sandbox` "
+                            "com `call_tool('create_file'|'delete_file'|'create_calendar_event'|'delete_calendar_event'|'execute_command'|'list_files', ...)`."
+                        )
+                    else:
+                        directive = (
+                            "[Diretiva do Sistema]: Nenhuma ferramenta foi executada! Não invente ações de sistema; "
+                            "use `search_tools` e `run_sandbox`."
+                        )
+                elif is_asking_to_read_email:
                     directive = (
                         "[Diretiva do Sistema]: Nenhuma ferramenta foi executada! É expressamente proibido responder em texto prometendo ler, dizendo 'Sim, consegui' ou inventando o conteúdo de emails. "
                         "Você DEVE chamar a ferramenta read_email_body(subject_query=...) AGORA no sistema para obter o conteúdo real."
@@ -929,7 +1066,6 @@ async def chat(
                 continue
 
             # Resposta direta em texto (limpa qualquer tag interna residual que tenha vazado)
-            conteudo = response_message.content or ""
             if "<tool_call>" in conteudo or "<function" in conteudo:
                 conteudo = re.sub(r"<(?:tool_call|function)[^>]*>.*", "", conteudo, flags=re.DOTALL).strip()
             if not conteudo:
@@ -945,8 +1081,8 @@ async def chat(
                     pass
             return
 
-        # Executa a ferramenta e loga claramente no console para auditoria
-        funcao = AVAILABLE_TOOLS[func_name]
+        # Executa a ferramenta (Code Mode sandbox ou ReAct direto) e loga para auditoria
+        func_args = func_args if isinstance(func_args, dict) else {}
         try:
             print(f"\n⚙️ [Executando Ferramenta]: {func_name}({func_args})")
         except Exception:
@@ -962,10 +1098,26 @@ async def chat(
                 pass
 
         try:
-            if inspect.iscoroutinefunction(funcao):
-                resultado = await funcao(**func_args)
+            if code_mode_on and func_name == "search_tools":
+                resultado = await asyncio.to_thread(
+                    search_tools,
+                    str(func_args.get("query") or ""),
+                    int(func_args.get("max_results") or 6),
+                )
+            elif code_mode_on and func_name == "run_sandbox":
+                sb_exec = make_async_safe_executor(running_loop, AVAILABLE_TOOLS)
+                sb_res = await asyncio.to_thread(
+                    run_sandbox,
+                    str(func_args.get("code") or ""),
+                    tool_executor=sb_exec,
+                )
+                resultado = json.dumps(sb_res, ensure_ascii=False)
             else:
-                resultado = await asyncio.to_thread(funcao, **func_args)
+                funcao = AVAILABLE_TOOLS[func_name]
+                if inspect.iscoroutinefunction(funcao):
+                    resultado = await funcao(**func_args)
+                else:
+                    resultado = await asyncio.to_thread(funcao, **func_args)
             try:
                 print(f"   Resultado: {resultado}")
             except Exception:
@@ -1014,12 +1166,12 @@ async def chat(
                 }
             )
 
-    # 3. Gera resposta final em stream após executar as ferramentas
+    # 3. Gera resposta final em stream após executar as ferramentas (mantém tools no Code Mode p/ preservar KV Cache)
     stream, route = await _create_completion_with_failover(
         router=router,
         route=route,
         payload_messages=payload_messages,
-        tools=None,
+        tools=CODE_MODE_TOOL_SCHEMAS if code_mode_on else None,
         stream=True,
     )
     badge = _maybe_badge(route)

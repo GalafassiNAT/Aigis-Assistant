@@ -263,6 +263,7 @@ def test_sanitize_messages_for_cloud_redacts_secrets_without_mutation(
 
 
 def test_chat_failover_on_local_connection_error(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("AIGIS_CODE_MODE", "false")
     monkeypatch.setenv("FALLBACK_LLM_API_KEY", "test-cloud-key-1234567890")
     monkeypatch.setenv("FALLBACK_LLM_URL", "https://example.invalid/v1")
     monkeypatch.setenv("FALLBACK_ENABLED", "true")

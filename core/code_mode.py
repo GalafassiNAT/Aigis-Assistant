@@ -10,7 +10,9 @@ linha via `stdin`/`stdout` (pipes), mantendo isolamento total de arquivos/creden
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import inspect
 import json
 import os
 import shutil
@@ -209,6 +211,31 @@ def _default_tool_executor(name: str, args: dict[str, Any]) -> Any:
         with contextlib.suppress(json.JSONDecodeError):
             return json.loads(raw)
     return raw
+
+
+def make_async_safe_executor(
+    loop: asyncio.AbstractEventLoop,
+    tools: dict[str, Callable[..., Any]] | None = None,
+    timeout_s: float = 30.0,
+) -> Callable[[str, dict[str, Any]], Any]:
+    """Cria executor thread-safe que suporta ferramentas síncronas e `async def` no sandbox."""
+    registry = tools if tools is not None else AVAILABLE_TOOLS
+
+    def _exec(name: str, args: dict[str, Any]) -> Any:
+        fn = registry.get(name)
+        if fn is None:
+            raise ValueError(f"Ferramenta não registrada: {name}")
+        if inspect.iscoroutinefunction(fn):
+            fut = asyncio.run_coroutine_threadsafe(fn(**args), loop)
+            raw = fut.result(timeout=timeout_s)
+        else:
+            raw = fn(**args)
+        if isinstance(raw, str):
+            with contextlib.suppress(json.JSONDecodeError):
+                return json.loads(raw)
+        return raw
+
+    return _exec
 
 
 def run_sandbox(
