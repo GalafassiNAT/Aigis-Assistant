@@ -118,9 +118,11 @@ def _tool_schema_to_stub(schema: dict[str, Any]) -> str:
     arg_parts: list[str] = []
     for pname, pmeta in props.items():
         ptype = str((pmeta or {}).get("type") or "any")
-        suffix = "" if pname in required else "=None"
-        arg_parts.append(f"{pname}: {ptype}{suffix}")
-    return f"def {name}({', '.join(arg_parts)}):  # {desc}"
+        opt = "" if pname in required else ", optional"
+        arg_parts.append(f"{pname}=<{ptype}{opt}>")
+    if arg_parts:
+        return f"call_tool('{name}', {', '.join(arg_parts)})  # {desc}"
+    return f"call_tool('{name}')  # {desc}"
 
 
 def search_tools(
