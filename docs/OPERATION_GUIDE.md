@@ -88,6 +88,14 @@ python tests/benchmark_llm_speed.py
   python interfaces/cli.py
   ```
 
+### Cache Persistente de Embeddings (FastEmbed)
+O módulo `memory/embeddings.py` usa `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` com cache persistente em `~/.cache/fastembed` (configurável via `FASTEMBED_CACHE_PATH`), evitando que o modelo seja apagado de `/tmp/fastembed_cache` ao reiniciar o sistema.
+
+Para pré-baixar o modelo uma única vez (ou contornar `429 Too Many Requests` do HuggingFace com um token gratuito em `HF_TOKEN`):
+```bash
+HF_TOKEN=seu_token_hf_opcional python -c "from memory.embeddings import get_embedding; get_embedding('warmup')"
+```
+
 ---
 
 ## 3. Variáveis de Ambiente (`.env`)
@@ -143,6 +151,10 @@ FALLBACK_PRIVACY_REDACT=true
 # Integração Discord
 DISCORD_BOT_TOKEN=seu_token_aqui
 DISCORD_OWNER_ID=seu_id_de_usuario
+
+# Embeddings Locais (FastEmbed — cache persistente fora de /tmp)
+FASTEMBED_CACHE_PATH=~/.cache/fastembed
+# HF_TOKEN=  # Opcional: evita rate limit (429 Too Many Requests) no primeiro download
 
 # Percepção de Atividade & Semente Opcional
 AIGIS_WINDOW_PROVIDER=auto   # auto | hyprland | sway | x11 | windows | none

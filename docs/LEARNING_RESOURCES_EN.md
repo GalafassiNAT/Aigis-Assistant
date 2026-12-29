@@ -95,3 +95,8 @@ This document compiles the foundational **research papers**, **reference books**
 10. **Strict Config Separation & TTS Text Normalization:**
     - **The Twelve-Factor App — Factor III (*Config*):** strict separation between versioned codebase and private environment identity/habits (`data/user_seed.json`, `data/habits.json`, `.env`), combined with boot-time prompt composition so static Prefix KV Cache stays intact ([12factor.net/config](https://12factor.net/config)).
     - **RNN Approaches to Text Normalization: A Challenge (Sproat & Jaitly, Google — `arXiv:1611.00068`):** foundational taxonomy of semiotic classes (*numbers*, *abbreviations*, *acronyms*, *dates*) weighing deterministic algorithmic normalizers + external lexicons against neural rewrite models before TTS synthesis ([arxiv.org/abs/1611.00068](https://arxiv.org/abs/1611.00068)).
+11. **Hybrid Linear Attention (`Qwen3.5`), Hybrid RAG & Tool-Calling Benchmarks:**
+    - **Gated Delta Networks: Improving Mamba2 with Delta Rule (Yang et al., `arXiv:2412.06464`):** mathematical basis for the 3:1 hybrid architecture in `Qwen3.5-9B` / `35B-A3B` (~4× lower KV Cache per token) ([arxiv.org/abs/2412.06464](https://arxiv.org/abs/2412.06464)).
+    - **Reciprocal Rank Fusion (Cormack et al., SIGIR 2009):** rank-based fusion of lexical (`tsvector`/BM25) and semantic (`pgvector` HNSW) retrieval without score-scale tuning.
+    - **Generative Agents (Park et al., `arXiv:2304.03442`):** *Recency × Relevance × Importance* scoring for personality-aware memory retrieval ([arxiv.org/abs/2304.03442](https://arxiv.org/abs/2304.03442)).
+    - **Berkeley Function Calling Leaderboard (BFCL v3/v4):** standard *single-turn* and *multi-turn* tool-calling benchmark.

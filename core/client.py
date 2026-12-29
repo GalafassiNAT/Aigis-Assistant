@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 from dotenv import load_dotenv
 from loguru import logger
-from openai import APIConnectionError, AsyncOpenAI
+from openai import APIConnectionError, AsyncOpenAI, BadRequestError
 
 from core.model_router import (
     LocalModelOfflineError,
@@ -253,6 +253,8 @@ def should_enable_tools(user_text: str, conversation_messages: list[dict] | None
         r"\b(tenta|tente|tentar|de novo|novamente)\b",
         r"\b(minha tela|na tela|olha(?:r)? a tela|v[eê](?:r)? a tela|print da tela|captura(?:r)? a tela|screenshot|reanalisa(?:r)? (?:a )?imagem|analisa(?:r)? (?:a )?imagem)\b",
         r"\b(ram|vram|cpu|docker|portas|processos|sistema|m[aá]quina|desempenho)\b",
+        r"\b(instala|instale|instalar|instalado|instalada|path|caminho)\b",
+        r"(?:^|\s)/(?:home|tmp|etc|opt|usr|var)/",
         r"\b(busc(?:a|e|ar) no c[oó]digo|procur(?:a|e|ar) no c[oó]digo|estrutura da pasta|[aá]rvore de arquivos|diret[oó]rios)\b",
         r"\b(relat[oó]rio de atividade|quanto tempo|o que (?:eu )?fiz hoje|minhas tarefas|(?:adicion(?:a|e|ar)|inici(?:a|e|ar)|conclu(?:i|a|ir)|finaliz(?:a|e|ar)|nova) tarefa|marcar como conclu[ií]da|backlog|plano ativo)\b",
         r"\b(obsidian|daily note|nota di[aá]ria|notas di[aá]rias|grafo|wikilink|aigis brain)\b",
@@ -304,11 +306,15 @@ async def recuperar_contexto_memoria(pergunta: str, user_id: str | None = None) 
         linhas: list[str] = []
         vistos: set[str] = set()
 
-        # 1. Busca vetorial por similaridade semântica
-        query_vec = get_embedding(clean_q)
-        memorias = await storage.search_memories(
-            query_vec, limit=3, min_similarity=0.30, user_id=uid
-        )
+        # 1. Busca vetorial por similaridade semântica (fora do event loop para não bloquear heartbeats)
+        memorias = []
+        try:
+            query_vec = await asyncio.to_thread(get_embedding, clean_q)
+            memorias = await storage.search_memories(
+                query_vec, limit=3, min_similarity=0.30, user_id=uid
+            )
+        except Exception as emb_err:
+            logger.warning(f"[Memória] Busca vetorial indisponível, usando apenas fatos lexicais: {emb_err}")
 
         # 2. Match lexical dinâmico contra os fatos estruturados do Grafo
         tripletos = await storage.get_all_triplets(user_id=uid)
@@ -523,6 +529,51 @@ def _prepare_outbound_messages(messages: list[dict], is_fallback: bool) -> list[
     return sanitize_messages_for_cloud(messages) if is_fallback else messages
 
 
+def _estimate_chars(msgs: list[dict]) -> int:
+    return sum(len(str(m.get("content") or "")) + len(str(m.get("tool_calls") or "")) for m in msgs)
+
+
+def _pop_oldest_history_entry(msgs: list[dict]) -> bool:
+    """Remove a entrada mais antiga do histórico (preservando system[0] e o turno atual).
+
+    Também remove mensagens `tool` órfãs imediatamente após um `assistant` com `tool_calls`.
+    """
+    if len(msgs) <= 2:
+        return False
+    removed = msgs.pop(1)
+    if removed.get("tool_calls"):
+        while len(msgs) > 2 and msgs[1].get("role") == "tool":
+            msgs.pop(1)
+    return True
+
+
+def _trim_messages_for_budget(msgs: list[dict], max_chars: int) -> int:
+    """Encurta o histórico in-place para caber no orçamento de caracteres."""
+    removed_count = 0
+    while _estimate_chars(msgs) > max_chars and _pop_oldest_history_entry(msgs):
+        removed_count += 1
+    return removed_count
+
+
+def _is_context_overflow_error(err: Exception) -> bool:
+    text = str(err).lower()
+    return "exceeds the available context size" in text or "context_length_exceeded" in text
+
+
+LOCAL_CTX_CHARS_BUDGET = 24000
+
+
+def _compute_local_message_budget(msgs: list[dict], tools: list[dict] | None) -> int:
+    """Calcula orçamento de chars para `msgs` sem nunca amputar o turno atual por causa do system prompt.
+
+    Mantém pelo menos `system[0]` + 2500 chars de margem para histórico/turno atual;
+    se `tools` forem grandes dentro de 8K tokens, o recovery de `BadRequestError` atua como válvula final.
+    """
+    sys_chars = _estimate_chars(msgs[:1])
+    tools_overhead = len(json.dumps(tools, ensure_ascii=False)) if tools else 0
+    return max(sys_chars + 2500, LOCAL_CTX_CHARS_BUDGET - tools_overhead)
+
+
 async def _create_completion_with_failover(
     router: ModelRouter,
     route: RouteDecision,
@@ -530,7 +581,17 @@ async def _create_completion_with_failover(
     tools: list[dict] | None,
     stream: bool,
 ) -> tuple[Any, RouteDecision]:
-    """Executa chamada Chat Completions com failover automático único para fallback em erro de conexão."""
+    """Executa chamada Chat Completions com failover automático e recovery de estouro de contexto."""
+    if not route.is_fallback:
+        tools_overhead = len(json.dumps(tools, ensure_ascii=False)) if tools else 0
+        local_budget = _compute_local_message_budget(payload_messages, tools)
+        trimmed = _trim_messages_for_budget(payload_messages, local_budget)
+        if trimmed:
+            logger.debug(
+                f"[BrainTrim] Removidas {trimmed} msgs antigas para caber no orçamento local "
+                f"(budget={local_budget} chars, tools={tools_overhead} chars)."
+            )
+
     req_kwargs: dict[str, Any] = {
         "model": route.model,
         "messages": _prepare_outbound_messages(payload_messages, route.is_fallback),
@@ -542,6 +603,23 @@ async def _create_completion_with_failover(
         req_kwargs["tools"] = tools
 
     try:
+        resp = await route.client.chat.completions.create(**req_kwargs)
+        return resp, route
+    except BadRequestError as br_err:
+        if route.provider != "local" or not _is_context_overflow_error(br_err):
+            raise
+        # Recovery automático: remove turnos antigos (até sobrar system + turno atual) e tenta 1x
+        removed = 0
+        for _ in range(3):
+            if not _pop_oldest_history_entry(payload_messages):
+                break
+            removed += 1
+        if removed == 0:
+            raise
+        logger.warning(
+            f"[BrainTrim] Estouro de contexto local detectado; removidas {removed} msgs antigas e tentando novamente."
+        )
+        req_kwargs["messages"] = _prepare_outbound_messages(payload_messages, False)
         resp = await route.client.chat.completions.create(**req_kwargs)
         return resp, route
     except (APIConnectionError, httpx.ConnectError) as conn_err:
@@ -699,9 +777,6 @@ async def chat(
             "content": f"{temporal_info}\n\n[Mensagem Atual do Usuário]:\n{pergunta}" if temporal_info else pergunta,
         }
 
-    def _estimate_chars(msgs: list[dict]) -> int:
-        return sum(len(str(m.get("content") or "")) + len(str(m.get("tool_calls") or "")) for m in msgs)
-
     is_voice = raw_user_query.startswith("[Voz no PC]") or raw_user_query.startswith("[Comando por Voz no PC]")
     router = ModelRouter.get_instance()
     route = await router.select_route(
@@ -720,9 +795,8 @@ async def chat(
         except Exception:
             pass
 
-    max_prompt_chars = 80000 if route.is_fallback else 18000
-    while _estimate_chars(payload_messages) > max_prompt_chars and len(payload_messages) > 2:
-        payload_messages.pop(1)
+    max_prompt_chars = 80000 if route.is_fallback else LOCAL_CTX_CHARS_BUDGET
+    _trim_messages_for_budget(payload_messages, max_prompt_chars)
 
     badge_emitted = False
 

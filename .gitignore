@@ -40,6 +40,7 @@ data/habits.json
 data/activity_rules.json
 data/persona_state.json
 data/pronunciation_overrides.json
+data/training/
 output/audio/
 temp/
 training/tts_distillation/dataset/

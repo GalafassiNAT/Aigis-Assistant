@@ -95,3 +95,8 @@ Este documento reúne os principais **artigos científicos seminais (*papers*)**
 10. **Separação Código vs Config & Normalização de Texto para TTS:**
     - **The Twelve-Factor App — Fator III (*Config*):** separação estrita entre código versionado e identidade/configurações privadas do ambiente (`data/user_seed.json`, `data/habits.json`, `.env`), mantendo composição estática do prompt no boot para preservar o Prefix KV Cache ([12factor.net/config](https://12factor.net/config)).
     - **RNN Approaches to Text Normalization: A Challenge (Sproat & Jaitly, Google — `arXiv:1611.00068`):** taxonomia clássica de classes semióticas (*numbers*, *abbreviations*, *acronyms*, *dates*) contrastando normalizadores algorítmicos determinísticos + léxicos externos vs redes neurais antes da síntese TTS ([arxiv.org/abs/1611.00068](https://arxiv.org/abs/1611.00068)).
+11. **Atenção Linear Híbrida (`Qwen3.5`), RAG Híbrido & Benchmarks de Tool Calling:**
+    - **Gated Delta Networks: Improving Mamba2 with Delta Rule (Yang et al., `arXiv:2412.06464`):** fundamento matemático das camadas híbridas 3:1 usadas em `Qwen3.5-9B` / `35B-A3B` (~4× menos KV Cache por token) ([arxiv.org/abs/2412.06464](https://arxiv.org/abs/2412.06464)).
+    - **Reciprocal Rank Fusion (Cormack et al., SIGIR 2009):** fusão lexical (`tsvector`/BM25) + semântica (`pgvector` HNSW) sem calibração frágil de scores.
+    - **Generative Agents (Park et al., `arXiv:2304.03442`):** recuperação *Recency × Relevance × Importance* para assistentes com memória contínua e personalidade ([arxiv.org/abs/2304.03442](https://arxiv.org/abs/2304.03442)).
+    - **Berkeley Function Calling Leaderboard (BFCL v3/v4):** benchmark de *tool calling* *single-turn* e *multi-turn*.
