@@ -257,16 +257,41 @@ def evaluate_hallucination_guard(
         )
     )
 
-    if not (
-        is_asking_to_read_email
-        or is_asking_to_create_or_delete
-        or is_promising_or_simulating
-        or is_claiming_done
-        or is_hallucinating_email
+    has_url = bool(re.search(r"https?://\S+", q_lower))
+    has_fake_template = bool(
+        re.search(r"\[(?:informaç|informac|lista de|links para|detalhes sobre|inserir)", c_lower)
+    )
+    is_claiming_scrape_or_tool = any(
+        p in c_lower
+        for p in (
+            "estou usando minhas ferramentas",
+            "estou agendando a extração",
+            "realizando o scraping",
+            "realizo o scraping",
+            "vou realizar o scraping",
+            "vou extrair",
+        )
+    )
+    if (
+        not (
+            is_asking_to_read_email
+            or is_asking_to_create_or_delete
+            or is_promising_or_simulating
+            or is_claiming_done
+            or is_hallucinating_email
+            or has_fake_template
+            or (has_url and is_claiming_scrape_or_tool)
+        )
     ):
         return None
 
     if code_mode_on:
+        if has_url or has_fake_template or is_claiming_scrape_or_tool:
+            return (
+                "[Diretiva do Sistema]: Nenhuma ferramenta foi executada! Não invente dados nem templates. "
+                "Use `run_sandbox` com `call_tool('fetch_url', url=...)` (ou `search_tools('url')`) agora; "
+                "se a página retornar erro/bloqueio (HTTP 403/999/login), informe com franqueza."
+            )
         if is_asking_to_read_email:
             return (
                 "[Diretiva do Sistema]: Nenhuma ferramenta foi executada! Use `run_sandbox` com "

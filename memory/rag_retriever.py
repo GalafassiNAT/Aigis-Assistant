@@ -143,6 +143,18 @@ def reciprocal_rank_fusion(
     return fused
 
 
+def _format_source_tag(kind: str, obj: Any) -> str:
+    dt = getattr(obj, "created_at", None)
+    date_s = dt.strftime("%Y-%m-%d") if isinstance(dt, datetime) else ""
+    src = str(getattr(obj, "source", "") or "").strip()
+    parts = [kind]
+    if date_s:
+        parts.append(date_s)
+    if src:
+        parts.append(src)
+    return f"[Memória: {' | '.join(parts)}]"
+
+
 def _triplet_line(t: Any) -> str:
     return f"{t.subject} -> {t.predicate} -> {t.object}"
 
@@ -220,7 +232,7 @@ async def retrieve_hybrid_context(
         fato = _triplet_line(t)
         if fato not in vistos:
             vistos.add(fato)
-            linhas.append(f"- Fato: {fato}")
+            linhas.append(f"- {_format_source_tag('grafo', t)} {fato}")
 
     # Para perguntas reflexivas curtas sem match lexical direto, traz até 5 fatos ativos recentes
     if len(linhas) < 3 and any(
@@ -233,13 +245,13 @@ async def retrieve_hybrid_context(
             fato = _triplet_line(t)
             if fato not in vistos:
                 vistos.add(fato)
-                linhas.append(f"- Fato: {fato}")
+                linhas.append(f"- {_format_source_tag('grafo', t)} {fato}")
 
     for _, m in fused_mems[:limit_memories]:
         content = str(getattr(m, "content", ""))
         if content and content not in vistos:
             vistos.add(content)
-            linhas.append(f"- Memória: {content}")
+            linhas.append(f"- {_format_source_tag('episódica', m)} {content}")
 
     if linhas:
         return "\n\n# Contexto Relevante da Memória Permanente:\n" + "\n".join(linhas)

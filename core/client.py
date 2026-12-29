@@ -315,6 +315,7 @@ async def chat(
     valid_tool_names = {"search_tools", "run_sandbox"} if code_mode_on else set(AVAILABLE_TOOLS.keys())
     effective_max_steps = max(max_tool_steps, 4) if code_mode_on else max_tool_steps
     running_loop = asyncio.get_running_loop()
+    executed_tools_in_turn = 0
 
     for _ in range(effective_max_steps):
         if code_mode_on:
@@ -369,8 +370,19 @@ async def chat(
             if t_first is not None and not saw_tool_call:
                 logger.debug(f"[CodeModeStream] TTFT={t_first:.1f}ms model={route.model}")
             if streaming_text and (not func_name or func_name not in valid_tool_names):
-                await _maybe_save_kv(router, route, system_prefix_prompt)
-                return
+                directive = evaluate_hallucination_guard(
+                    user_query=clean_user_query,
+                    assistant_content=conteudo,
+                    executed_tools_count=executed_tools_in_turn,
+                    code_mode_on=code_mode_on,
+                )
+                if not directive:
+                    await _maybe_save_kv(router, route, system_prefix_prompt)
+                    return
+                payload_messages.append({"role": "assistant", "content": conteudo})
+                payload_messages.append({"role": "user", "content": directive})
+                yield "\n\n---\n⚠️ *Verificando com ferramenta real antes de confirmar...*\n\n"
+                continue
         else:
             response, route = await _create_completion_with_failover(router, route, payload_messages, active_tools, False)
             response_message = response.choices[0].message
@@ -381,7 +393,7 @@ async def chat(
             directive = evaluate_hallucination_guard(
                 user_query=clean_user_query,
                 assistant_content=conteudo,
-                executed_tools_count=len(executed_tools_collector or []),
+                executed_tools_count=executed_tools_in_turn,
                 code_mode_on=code_mode_on,
             )
             if directive:
@@ -410,11 +422,16 @@ async def chat(
                 }
             ],
         }
-        tool_msg = {"role": "tool", "tool_call_id": tool_id or "call_0", "content": str(resultado)}
+        tool_msg = {
+            "role": "tool",
+            "tool_call_id": tool_id or "call_0",
+            "content": f"[Fonte: tool:{func_name}]\n{resultado}",
+        }
         messages.append(call_msg)
         messages.append(tool_msg)
         payload_messages.append(call_msg)
         payload_messages.append(tool_msg)
+        executed_tools_in_turn += 1
         if executed_tools_collector is not None:
             executed_tools_collector.append({"tool_call": call_msg["tool_calls"][0], "result": tool_msg})
 

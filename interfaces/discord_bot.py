@@ -392,12 +392,10 @@ async def on_message(message: discord.Message):
 
         context.add_message("assistant", resposta_completa)
         if user_ctx.is_owner:
-            meta = {}
+            meta = {"grounded": bool(tools_executed)}
             if tools_executed:
-                meta = {
-                    "tool_calls": [item["tool_call"] for item in tools_executed],
-                    "tool_results": [item["result"] for item in tools_executed],
-                }
+                meta["tool_calls"] = [item["tool_call"] for item in tools_executed]
+                meta["tool_results"] = [item["result"] for item in tools_executed]
             await shared_session.add_assistant_message(resposta_completa, metadata=meta)
             await shared_session.notify_voice(
                 resposta_completa[:200] if len(resposta_completa) > 200 else resposta_completa,
@@ -416,22 +414,32 @@ async def on_message(message: discord.Message):
             )
         )
 
+        tool_names = list(
+            dict.fromkeys(
+                str(item.get("tool_call", {}).get("function", {}).get("name") or "")
+                for item in tools_executed
+            )
+        )
+        tool_names = [n for n in tool_names if n]
+        footer = f"\n\n-# 🛠️ {', '.join(tool_names)}" if tool_names else ""
+        display_text = resposta_completa + footer
+
         if sent_message:
-            if len(resposta_completa) <= 2000:
-                await sent_message.edit(content=resposta_completa)
+            if len(display_text) <= 2000:
+                await sent_message.edit(content=display_text)
             else:
-                await sent_message.edit(content=resposta_completa[:1950])
+                await sent_message.edit(content=display_text[:1950])
                 for chunk in [
-                    resposta_completa[i : i + 1950]
-                    for i in range(1950, len(resposta_completa), 1950)
+                    display_text[i : i + 1950]
+                    for i in range(1950, len(display_text), 1950)
                 ]:
                     await message.channel.send(chunk)
         else:
-            if len(resposta_completa) <= 2000:
-                await message.reply(resposta_completa)
+            if len(display_text) <= 2000:
+                await message.reply(display_text)
             else:
                 for chunk in [
-                    resposta_completa[i : i + 1950] for i in range(0, len(resposta_completa), 1950)
+                    display_text[i : i + 1950] for i in range(0, len(display_text), 1950)
                 ]:
                     await message.channel.send(chunk)
 
