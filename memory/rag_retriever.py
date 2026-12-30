@@ -7,13 +7,19 @@ mantendo compatibilidade com storages simulados em testes unitários.
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import re
 from collections.abc import Callable
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
+from memory.ontology import resolve_alias_terms
+
+MEMORY_MISSES_LOG = Path("data/logs/memory_misses.jsonl")
 
 _TRIVIAL_GREETING_WORDS: frozenset[str] = frozenset(
     {
@@ -203,25 +209,45 @@ async def retrieve_hybrid_context(
         score_multiplier_fn=lambda m: recency_factor(getattr(m, "created_at", None)),
     )
 
-    # 2. Grafo bi-temporal: prioriza busca lexical indexada no Postgres (`tsvector`) com fallback
+    # 2. Grafo bi-temporal: expande aliases de identidade em 1 salto + aplica recency_factor
     matched_triplets: list[Any] = []
     all_triplets_fallback: list[Any] = []
+    expanded_q = clean_q
+    try:
+        all_triplets_fallback = await storage.get_all_triplets(user_id=user_id)
+        aliases = resolve_alias_terms(query_tokens, all_triplets_fallback)
+        if aliases:
+            expanded_q = f"{clean_q} {' '.join(aliases)}"
+    except Exception:  # noqa: BLE001
+        pass
+
     if hasattr(storage, "search_triplets_lexical"):
         try:
-            matched_triplets = await storage.search_triplets_lexical(
-                clean_q, limit=limit_triplets, user_id=user_id
+            raw_matched = await storage.search_triplets_lexical(
+                expanded_q, limit=max(limit_triplets * 2, 12), user_id=user_id
             )
+            # Re-ranqueia pelo produto confiança * decaimento temporal (consistente com RRF)
+            raw_matched.sort(
+                key=lambda t: (
+                    float(getattr(t, "confidence", 1.0) or 1.0)
+                    * recency_factor(getattr(t, "created_at", None))
+                ),
+                reverse=True,
+            )
+            matched_triplets = raw_matched[:limit_triplets]
         except Exception as tr_err:  # noqa: BLE001
             logger.debug(f"[RAG] search_triplets_lexical indisponível, usando fallback: {tr_err}")
 
     if not matched_triplets:
-        all_triplets_fallback = await storage.get_all_triplets(user_id=user_id)
+        if not all_triplets_fallback:
+            all_triplets_fallback = await storage.get_all_triplets(user_id=user_id)
+        expanded_tokens = extract_query_tokens(expanded_q)
         scored: list[tuple[float, Any]] = []
         for t in all_triplets_fallback:
             if getattr(t, "valid_to", None) is not None:
                 continue
             fato_lower = _triplet_line(t).lower()
-            overlap = sum(1 for tok in query_tokens if tok in fato_lower)
+            overlap = sum(1 for tok in expanded_tokens if tok in fato_lower)
             if overlap > 0:
                 conf = float(getattr(t, "confidence", 1.0) or 1.0)
                 scored.append((overlap * conf * recency_factor(getattr(t, "created_at", None)), t))
@@ -255,4 +281,23 @@ async def retrieve_hybrid_context(
 
     if linhas:
         return "\n\n# Contexto Relevante da Memória Permanente:\n" + "\n".join(linhas)
+
+    try:
+        MEMORY_MISSES_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with MEMORY_MISSES_LOG.open("a", encoding="utf-8") as fh:
+            fh.write(
+                json.dumps(
+                    {
+                        "timestamp": datetime.now(timezone.utc).isoformat(),  # noqa: UP017
+                        "query": clean_q[:200],
+                        "tokens": query_tokens[:12],
+                        "user_id": user_id,
+                        "hit_count": 0,
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+    except OSError:
+        pass
     return ""

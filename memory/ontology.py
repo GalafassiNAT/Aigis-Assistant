@@ -42,6 +42,9 @@ CANONICAL_PREDICATES: frozenset[str] = frozenset(
         "relacionado_a",
         "eh_um",
         "possui",
+        "eh_conhecido_como",
+        "prefere_ser_chamado_de",
+        "eh_apelido_de",
     }
 )
 
@@ -87,7 +90,24 @@ _PREDICATE_ALIASES: dict[str, str] = {
     "is_a": "eh_um",
     "tem": "possui",
     "has": "possui",
+    "conhecido_como": "eh_conhecido_como",
+    "known_as": "eh_conhecido_como",
+    "chamado_de": "prefere_ser_chamado_de",
+    "chamar_de": "prefere_ser_chamado_de",
+    "nome_preferido": "prefere_ser_chamado_de",
+    "apelido_de": "eh_apelido_de",
+    "nick_de": "eh_apelido_de",
+    "alias_de": "eh_apelido_de",
+    "nickname_of": "eh_apelido_de",
 }
+
+IDENTITY_ALIAS_PREDICATES: frozenset[str] = frozenset(
+    {
+        "eh_conhecido_como",
+        "eh_apelido_de",
+        "prefere_ser_chamado_de",
+    }
+)
 
 # Predicados de cardinalidade única (novo valor fecha `valid_to` do fato anterior)
 SINGLE_VALUE_PREDICATES: frozenset[str] = frozenset(
@@ -95,6 +115,7 @@ SINGLE_VALUE_PREDICATES: frozenset[str] = frozenset(
         "mora_em",
         "meta_atual",
         "eh_um",
+        "prefere_ser_chamado_de",
     }
 )
 
@@ -130,3 +151,29 @@ def normalize_triplet(
 def should_supersede(canonical_predicate: str) -> bool:
     """Indica se um novo tripleto deve encerrar `valid_to` do valor anterior do mesmo sujeito+predicado."""
     return canonical_predicate in SINGLE_VALUE_PREDICATES
+
+
+def resolve_alias_terms(query_tokens: list[str], triplets: list[object]) -> list[str]:
+    """Expande tokens em 1 salto sobre arestas ativas de identidade (`eh_conhecido_como`/`eh_apelido_de`)."""
+    lower_tokens = {t.lower() for t in query_tokens if t}
+    if not lower_tokens:
+        return []
+
+    expanded: list[str] = []
+    seen = set(lower_tokens)
+    for t in triplets:
+        if getattr(t, "valid_to", None) is not None:
+            continue
+        pred = str(getattr(t, "predicate", "") or "")
+        if pred not in IDENTITY_ALIAS_PREDICATES:
+            continue
+        subj = str(getattr(t, "subject", "") or "").strip()
+        obj = str(getattr(t, "object", "") or "").strip()
+        sl, ol = subj.lower(), obj.lower()
+        if sl in lower_tokens and ol and ol not in seen:
+            expanded.append(obj)
+            seen.add(ol)
+        elif ol in lower_tokens and sl and sl not in seen:
+            expanded.append(subj)
+            seen.add(sl)
+    return expanded

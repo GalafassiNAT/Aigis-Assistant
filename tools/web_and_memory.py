@@ -243,6 +243,53 @@ async def get_workspace_snapshot() -> str:
         return json.dumps({"success": False, "error": str(e)}, ensure_ascii=False)
 
 
+async def search_memory(query: str) -> str:
+    """Consulta memória híbrida (`pgvector` + `tsvector` OR + grafo com aliases + recência)."""
+    try:
+        from core.context import get_local_user
+        from memory.embeddings import get_embedding
+        from memory.rag_retriever import retrieve_hybrid_context
+        from memory.storage import MemoryStorage
+
+        storage = MemoryStorage()
+        uid = get_local_user().user_id
+        ctx = await retrieve_hybrid_context(
+            query=query,
+            storage=storage,
+            user_id=uid,
+            embedding_fn=get_embedding,
+            limit_memories=5,
+            limit_triplets=10,
+        )
+        return json.dumps(
+            {
+                "success": True,
+                "found": bool(ctx.strip()),
+                "query": query,
+                "results": ctx.strip(),
+            },
+            ensure_ascii=False,
+        )
+    except Exception as e:  # noqa: BLE001
+        return json.dumps({"success": False, "error": str(e)}, ensure_ascii=False)
+
+
+def read_dream_journal(limit: int = 5) -> str:
+    """Lê as últimas reflexões/curiosidades salvas pelo IdleDreamer em `dream_journal.jsonl`."""
+    from pathlib import Path
+
+    journal = Path("data/reflections/dream_journal.jsonl")
+    if not journal.exists():
+        return json.dumps({"success": True, "entries": [], "message": "Nenhuma reflexão registrada ainda."}, ensure_ascii=False)
+    try:
+        lines = [ln for ln in journal.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        cap = max(1, min(int(limit or 5), 20))
+        entries = [json.loads(ln) for ln in lines[-cap:]]
+        return json.dumps({"success": True, "count": len(entries), "entries": entries}, ensure_ascii=False)
+    except Exception as e:  # noqa: BLE001
+        return json.dumps({"success": False, "error": str(e)}, ensure_ascii=False)
+
+
 WEB_SEARCH_SCHEMA = {
     "type": "function",
     "function": {
@@ -348,5 +395,35 @@ GET_WORKSPACE_SNAPSHOT_SCHEMA = {
             "última Daily Note e tópicos/hubs descobertos no grafo do Obsidian."
         ),
         "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+}
+
+SEARCH_MEMORY_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "search_memory",
+        "description": "Busca fatos, aliases de identidade e memórias antigas no banco permanente antes de dizer que não sabe.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Termo ou pergunta para pesquisar na memória permanente."}
+            },
+            "required": ["query"],
+        },
+    },
+}
+
+READ_DREAM_JOURNAL_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": "read_dream_journal",
+        "description": "Lê as últimas reflexões, curiosidades e notas exploradas pelo IdleDreamer durante a madrugada/ociosidade.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "description": "Quantidade de entradas recentes (padrão: 5)."}
+            },
+            "required": [],
+        },
     },
 }

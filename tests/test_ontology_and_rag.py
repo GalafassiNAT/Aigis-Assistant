@@ -130,3 +130,29 @@ def test_workspace_snapshot_discoverable_and_client_is_modular() -> None:
     assert client_lines < 450
     assert prompt_lines < 300
     assert parser_lines < 350
+
+
+def test_identity_alias_predicates_and_or_tsquery_and_quiet_hours() -> None:
+    from memory.idle_dreamer import IdleDreamer
+    from memory.ontology import resolve_alias_terms
+
+    assert canonicalize_predicate("apelido_de") == "eh_apelido_de"
+    assert canonicalize_predicate("conhecido_como") == "eh_conhecido_como"
+    assert canonicalize_predicate("chamar_de") == "prefere_ser_chamado_de"
+    assert should_supersede("prefere_ser_chamado_de") is True
+    assert should_supersede("eh_conhecido_como") is False
+
+    triplets = [
+        SimpleNamespace(subject="HandleX", predicate="eh_apelido_de", object="Alex", valid_to=None),
+        SimpleNamespace(subject="OldNick", predicate="eh_apelido_de", object="OldName", valid_to="2026-01-01"),
+    ]
+    assert resolve_alias_terms(["handlex"], triplets) == ["Alex"]
+    assert resolve_alias_terms(["oldnick"], triplets) == []
+
+    or_q = MemoryStorage._build_or_tsquery("Qual o limite de VRAM na RX 7600?")
+    assert "|" in or_q and "vram" in or_q and "7600" in or_q
+
+    dreamer = IdleDreamer.__new__(IdleDreamer)
+    dreamer.quiet_hours = "00:00-08:00"
+    assert dreamer._is_in_quiet_hours(datetime(2026, 12, 30, 2, 10)) is True
+    assert dreamer._is_in_quiet_hours(datetime(2026, 12, 30, 10, 0)) is False

@@ -115,6 +115,26 @@ class IdleDreamer:
         self.max_vram_used_mib = float(os.getenv("IDLE_MAX_VRAM_USED_MIB") or "3500")
         self.max_gtt_used_mib = float(os.getenv("IDLE_MAX_GTT_USED_MIB") or "1536")
         self.daily_mood_preferred_hour = int(os.getenv("IDLE_DAILY_MOOD_HOUR") or "20")
+        self.quiet_hours = (os.getenv("IDLE_QUIET_HOURS") or "00:00-08:00").strip()
+
+    def _is_in_quiet_hours(self, now: datetime | None = None) -> bool:
+        """Retorna True se o horário local estiver na janela de silêncio (`HH:MM-HH:MM`)."""
+        spec = (self.quiet_hours or "").strip()
+        if not spec or "-" not in spec or spec.lower() in ("off", "none", "false"):
+            return False
+        try:
+            start_s, end_s = [p.strip() for p in spec.split("-", 1)]
+            sh, sm = [int(x) for x in start_s.split(":", 1)]
+            eh, em = [int(x) for x in end_s.split(":", 1)]
+            cur_dt = now or datetime.now()
+            cur_min = cur_dt.hour * 60 + cur_dt.minute
+            start_min = sh * 60 + sm
+            end_min = eh * 60 + em
+            if start_min <= end_min:
+                return start_min <= cur_min < end_min
+            return cur_min >= start_min or cur_min < end_min
+        except Exception:  # noqa: BLE001
+            return False
 
     @staticmethod
     def _read_amd_drm_metric_mib(filename: str) -> float | None:
@@ -304,6 +324,12 @@ class IdleDreamer:
         if not cleaned or len(cleaned) < 12:
             return False
 
+        if self._is_in_quiet_hours():
+            logger.info(
+                f"[IdleDreamer] Janela de silêncio ({self.quiet_hours}): reflexão salva no diário, envio ao Discord adiado."
+            )
+            return False
+
         ok = await self._check_and_set_cooldown(
             "idle_dreamer:proactive_question_cooldown",
             self.proactive_question_cooldown_seconds,
@@ -490,8 +516,8 @@ class IdleDreamer:
         )
         prompt = (
             "Você está em modo de curiosidade e organização mental em ociosidade (Aigis). "
-            "Você acabou de descobrir notas novas/atualizadas da usuária no Obsidian.\n"
-            "Objetivo: aprender mais sobre a usuária, encontrar conexões interessantes e, "
+            "Você acabou de descobrir notas novas/atualizadas do usuário no Obsidian.\n"
+            "Objetivo: aprender mais sobre o usuário, encontrar conexões interessantes e, "
             "SE houver algo genuinamente legal para perguntar ou discutir depois, formular 1 pergunta "
             "curta e natural (sem inventar fatos).\n"
             "Responda ESTRITAMENTE em JSON válido com as chaves:\n"

@@ -60,13 +60,17 @@ from tools.web_and_memory import (
     GET_ACTIVITY_REPORT_SCHEMA,
     GET_WORKSPACE_SNAPSHOT_SCHEMA,
     MANAGE_TASK_LEDGER_SCHEMA,
+    READ_DREAM_JOURNAL_SCHEMA,
     REMEMBER_FACTS_SCHEMA,
+    SEARCH_MEMORY_SCHEMA,
     WEB_SEARCH_SCHEMA,
     fetch_url,
     get_activity_report,
     get_workspace_snapshot,
     manage_task_ledger,
+    read_dream_journal,
     remember_facts,
+    search_memory,
     web_search,
 )
 
@@ -97,6 +101,8 @@ AVAILABLE_TOOLS = {
     "write_aigis_brain_note": write_aigis_brain_note,
     "read_daily_notes_context": read_daily_notes_context,
     "get_workspace_snapshot": get_workspace_snapshot,
+    "search_memory": search_memory,
+    "read_dream_journal": read_dream_journal,
 }
 
 ALL_TOOL_SCHEMAS = [
@@ -125,6 +131,8 @@ ALL_TOOL_SCHEMAS = [
     WRITE_AIGIS_BRAIN_NOTE_SCHEMA,
     READ_DAILY_NOTES_CONTEXT_SCHEMA,
     GET_WORKSPACE_SNAPSHOT_SCHEMA,
+    SEARCH_MEMORY_SCHEMA,
+    READ_DREAM_JOURNAL_SCHEMA,
 ]
 
 __all__ = [
@@ -147,6 +155,7 @@ __all__ = [
     "list_files",
     "manage_task_ledger",
     "read_daily_notes_context",
+    "read_dream_journal",
     "read_email_body",
     "read_file",
     "read_google_drive_file",
@@ -154,6 +163,7 @@ __all__ = [
     "remember_facts",
     "search_codebase",
     "search_google_drive",
+    "search_memory",
     "search_obsidian_graph",
     "web_search",
     "write_aigis_brain_note",

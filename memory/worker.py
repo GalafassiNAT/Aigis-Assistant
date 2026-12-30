@@ -176,6 +176,7 @@ async def process_timeline_batch():
     logger.info(f"[CognitiveWorker] Processando {len(events)} eventos a partir do id #{last_id + 1}...")
 
     dialogue_lines = []
+    user_only_lines = []
     messages_for_sft = []
 
     for ev in events:
@@ -185,10 +186,16 @@ async def process_timeline_batch():
         role = "assistant" if is_assistant else "user"
 
         dialogue_lines.append(f"{author}: {content}")
+        if not is_assistant:
+            user_only_lines.append(f"{author}: {content}")
         messages_for_sft.append({"role": role, "content": content})
 
-    dialogue_str = "\n".join(dialogue_lines)
-    insights = await extract_cognitive_insights(dialogue_str)
+    # Evita auto-contaminação: só extrai fatos/perfil a partir do que o USUÁRIO disse
+    insights = (
+        await extract_cognitive_insights("\n".join(user_only_lines))
+        if user_only_lines
+        else {}
+    )
 
     target_user_id = "local:owner"
 

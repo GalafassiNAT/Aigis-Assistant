@@ -241,6 +241,25 @@ class MemoryStorage:
             self._sync_search_memories, query_embedding, limit, min_similarity, user_id
         )
 
+    @staticmethod
+    def _build_or_tsquery(query: str) -> str:
+        """Constrói expressão `to_tsquery` OR (`tok1 | tok2`) evitando zeros de `AND` estrito."""
+        import re
+
+        stopwords = {
+            "para", "com", "sem", "por", "que", "qual", "quais", "quem", "onde",
+            "quando", "como", "sobre", "meu", "minha", "meus", "minhas", "seu",
+            "sua", "isso", "isto", "aquilo", "aqui", "voce", "você", "nao", "não",
+            "aigis", "seria", "tente", "encontrar", "memoria", "memória", "disse",
+        }
+        tokens = [
+            t for t in re.findall(r"[a-zA-ZÀ-ÿ0-9]+", (query or "").lower())
+            if len(t) >= 3 and t not in stopwords
+        ]
+        # Mantém únicos preservando ordem (máx. 12 termos para evitar query gigante)
+        uniq = list(dict.fromkeys(tokens))[:12]
+        return " | ".join(uniq)
+
     def _sync_search_memories_lexical(
         self,
         query: str,
@@ -248,22 +267,22 @@ class MemoryStorage:
         user_id: str = "local:owner",
     ) -> list[MemoryRecord]:
         self._sync_ensure_rag_schema()
-        clean_q = (query or "").strip()
-        if not clean_q:
+        or_q = self._build_or_tsquery(query)
+        if not or_q:
             return []
         with self._get_connection() as conn, conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT id, content, metadata,
-                       ts_rank_cd(to_tsvector('portuguese', content), plainto_tsquery('portuguese', %s)) AS rank,
+                       ts_rank_cd(to_tsvector('portuguese', content), to_tsquery('portuguese', %s)) AS rank,
                        created_at, user_id
                 FROM memories
                 WHERE (user_id = %s OR user_id = 'local:owner')
-                  AND to_tsvector('portuguese', content) @@ plainto_tsquery('portuguese', %s)
+                  AND to_tsvector('portuguese', content) @@ to_tsquery('portuguese', %s)
                 ORDER BY rank DESC, created_at DESC
                 LIMIT %s;
                 """,
-                (clean_q, user_id, clean_q, limit),
+                (or_q, user_id, or_q, limit),
             )
             rows = cur.fetchall()
             results = []
@@ -405,8 +424,8 @@ class MemoryStorage:
         include_expired: bool = False,
     ) -> list[KnowledgeTriplet]:
         self._sync_ensure_rag_schema()
-        clean_q = (query or "").strip()
-        if not clean_q:
+        or_q = self._build_or_tsquery(query)
+        if not or_q:
             return []
         active_clause = "" if include_expired else "AND valid_to IS NULL"
         with self._get_connection() as conn, conn.cursor() as cur:
@@ -418,14 +437,14 @@ class MemoryStorage:
                 WHERE (user_id = %s OR user_id = 'local:owner')
                   {active_clause}
                   AND to_tsvector('portuguese', subject || ' ' || predicate || ' ' || object)
-                      @@ plainto_tsquery('portuguese', %s)
+                      @@ to_tsquery('portuguese', %s)
                 ORDER BY ts_rank_cd(
                     to_tsvector('portuguese', subject || ' ' || predicate || ' ' || object),
-                    plainto_tsquery('portuguese', %s)
+                    to_tsquery('portuguese', %s)
                 ) DESC, confidence DESC, created_at DESC
                 LIMIT %s;
                 """,
-                (user_id, clean_q, clean_q, limit),
+                (user_id, or_q, or_q, limit),
             )
             rows = cur.fetchall()
             return [
