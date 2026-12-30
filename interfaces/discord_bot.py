@@ -352,7 +352,17 @@ async def on_message(message: discord.Message):
             except Exception as e:
                 anexos_desc.append(f"- Anexo {att.filename}: Falha ao salvar ({e})")
 
-    embed_block = extract_discord_embeds_block(getattr(message, "embeds", []))
+    raw_embeds = list(getattr(message, "embeds", []) or [])
+    if not raw_embeds and re.search(r"https?://", clean_caption):
+        # Discord gera embeds de link de forma assíncrona ~0.3–1.5s após `on_message`
+        try:
+            await asyncio.sleep(1.2)
+            refreshed = await message.channel.fetch_message(message.id)
+            raw_embeds = list(getattr(refreshed, "embeds", []) or [])
+        except Exception:  # noqa: BLE001
+            pass
+
+    embed_block = extract_discord_embeds_block(raw_embeds)
     conteudo = clean_caption
     if embed_block:
         conteudo = (conteudo + "\n\n" if conteudo else "") + embed_block
