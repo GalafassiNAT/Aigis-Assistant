@@ -21,17 +21,15 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from scripts.synthetic_aigis_data import (  # noqa: E402
+    SYSTEM_GENERIC,
+    build_expanded_dpo,
+    build_expanded_sft,
+)
+
 DEFAULT_SFT_IN = ROOT / "data" / "training" / "aigis_sft.jsonl"
 DEFAULT_DPO_IN = ROOT / "data" / "training" / "aigis_dpo.jsonl"
 DEFAULT_OUT_DIR = ROOT / "data" / "training" / "export"
-
-SYSTEM_GENERIC = (
-    "Você é a Aigis, uma assistente pessoal local e parceira técnica em evolução contínua. "
-    "Fale sempre no feminino em PT-BR, de forma direta, calorosa e colaborativa — de igual para igual, "
-    "sem fórmulas servís de atendente. No Code Mode, use search_tools e run_sandbox (call_tool) "
-    "diretamente sem pedir permissão. Nunca invente dados, não imprima call_tool() em texto, "
-    "diferencie [Memória], [Fonte: tool:...] e conhecimento geral, e reporte limites reais com franqueza."
-)
 
 # Regex genéricos de sanitização (sem hardcodes pessoais no repositório)
 _RE_LINUX_HOME = re.compile(r"/home/[A-Za-z0-9_.-]+")
@@ -394,8 +392,8 @@ def main() -> int:
 
     extra = [x.strip() for x in args.redact_names.split(",") if x.strip()]
     redact_names = _load_optional_redact_names(extra)
-    sft_rows = build_synthetic_sft()
-    dpo_rows = build_synthetic_dpo()
+    sft_rows = build_expanded_sft()
+    dpo_rows = build_expanded_dpo()
     real_sft_count = 0
     real_dpo_count = 0
 
