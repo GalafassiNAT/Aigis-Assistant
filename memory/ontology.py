@@ -109,6 +109,33 @@ IDENTITY_ALIAS_PREDICATES: frozenset[str] = frozenset(
     }
 )
 
+# Pesos ontológicos por predicado para propagação no grafo (Spreading Activation)
+PREDICATE_WEIGHTS: dict[str, float] = {
+    "eh_apelido_de": 1.0,
+    "prefere_ser_chamado_de": 1.0,
+    "eh_conhecido_como": 0.95,
+    "desenvolve": 0.9,
+    "meta_atual": 0.9,
+    "usa": 0.85,
+    "estuda": 0.85,
+    "mora_em": 0.85,
+    "bloqueado_por": 0.85,
+    "prefere": 0.8,
+    "evita": 0.8,
+    "depende_de": 0.8,
+    "trabalha_com": 0.8,
+    "eh_um": 0.8,
+    "tem_habito": 0.75,
+    "conhece": 0.75,
+    "possui": 0.7,
+    "relacionado_a": 0.45,
+}
+
+
+def predicate_weight(canonical_predicate: str) -> float:
+    """Retorna o peso semântico de proximidade da aresta para o predicado canônico."""
+    return PREDICATE_WEIGHTS.get(canonical_predicate, 0.5)
+
 # Predicados de cardinalidade única (novo valor fecha `valid_to` do fato anterior)
 SINGLE_VALUE_PREDICATES: frozenset[str] = frozenset(
     {

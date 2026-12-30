@@ -127,11 +127,18 @@ class MemoryStorage:
                     ADD COLUMN IF NOT EXISTS valid_to TIMESTAMP WITH TIME ZONE NULL,
                     ADD COLUMN IF NOT EXISTS confidence FLOAT DEFAULT 1.0,
                     ADD COLUMN IF NOT EXISTS source VARCHAR(40) DEFAULT 'dialogue',
-                    ADD COLUMN IF NOT EXISTS raw_predicate VARCHAR(255) DEFAULT '';
+                    ADD COLUMN IF NOT EXISTS raw_predicate VARCHAR(255) DEFAULT '',
+                    ADD COLUMN IF NOT EXISTS embedding vector(384);
                 """
             )
             cur.execute(
                 "CREATE INDEX IF NOT EXISTS idx_triplets_active ON knowledge_triplets(user_id, valid_to);"
+            )
+            cur.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_triplets_embedding_hnsw ON knowledge_triplets
+                USING hnsw (embedding vector_cosine_ops);
+                """
             )
             cur.execute(
                 """
@@ -320,11 +327,13 @@ class MemoryStorage:
         confidence: float = 1.0,
         source: str = "dialogue",
         supersede: bool = True,
+        embedding: list[float] | None = None,
     ) -> int:
         from memory.ontology import normalize_triplet, should_supersede
 
         self._sync_ensure_rag_schema()
         subj, canon_pred, obj, raw_pred = normalize_triplet(subject, predicate, object_)
+        emb_val = np.array(embedding, dtype=np.float32) if embedding is not None else None
         with self._get_connection() as conn, conn.cursor() as cur:
             if supersede and should_supersede(canon_pred):
                 cur.execute(
@@ -342,11 +351,11 @@ class MemoryStorage:
             cur.execute(
                 """
                 INSERT INTO knowledge_triplets
-                    (subject, predicate, object, user_id, confidence, source, raw_predicate)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    (subject, predicate, object, user_id, confidence, source, raw_predicate, embedding)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id;
                 """,
-                (subj, canon_pred, obj, user_id, float(confidence), source, raw_pred),
+                (subj, canon_pred, obj, user_id, float(confidence), source, raw_pred, emb_val),
             )
             triplet_id = cur.fetchone()[0]
             conn.commit()
@@ -361,10 +370,19 @@ class MemoryStorage:
         confidence: float = 1.0,
         source: str = "dialogue",
         supersede: bool = True,
+        embedding: list[float] | None = None,
     ) -> int:
-        """Adiciona fato bi-temporal normalizado pela micro-ontologia."""
+        """Adiciona fato bi-temporal normalizado pela micro-ontologia (com vetor opcional)."""
         return await asyncio.to_thread(
-            self._sync_add_triplet, subject, predicate, object_, user_id, confidence, source, supersede
+            self._sync_add_triplet,
+            subject,
+            predicate,
+            object_,
+            user_id,
+            confidence,
+            source,
+            supersede,
+            embedding,
         )
 
     def _sync_add_triplets(self, triplets: list[dict], user_id: str) -> list[int]:
@@ -463,6 +481,60 @@ class MemoryStorage:
                 )
                 for r in rows
             ]
+
+    def _sync_search_triplets_vector(
+        self,
+        query_embedding: list[float] | np.ndarray,
+        limit: int = 10,
+        min_similarity: float = 0.25,
+        user_id: str = "local:owner",
+    ) -> list[KnowledgeTriplet]:
+        self._sync_ensure_rag_schema()
+        vec = np.array(query_embedding, dtype=np.float32)
+        with self._get_connection() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, subject, predicate, object, created_at, user_id,
+                       valid_from, valid_to, confidence, source, raw_predicate,
+                       1 - (embedding <=> %s) AS sim
+                FROM knowledge_triplets
+                WHERE (user_id = %s OR user_id = 'local:owner')
+                  AND valid_to IS NULL
+                  AND embedding IS NOT NULL
+                  AND 1 - (embedding <=> %s) >= %s
+                ORDER BY embedding <=> %s
+                LIMIT %s;
+                """,
+                (vec, user_id, vec, min_similarity, vec, limit),
+            )
+            return [
+                KnowledgeTriplet(
+                    id=r[0],
+                    subject=r[1],
+                    predicate=r[2],
+                    object=r[3],
+                    created_at=r[4],
+                    user_id=r[5] or user_id,
+                    valid_from=r[6],
+                    valid_to=r[7],
+                    confidence=float(r[8] if r[8] is not None else 1.0),
+                    source=r[9] or "dialogue",
+                    raw_predicate=r[10] or "",
+                )
+                for r in cur.fetchall()
+            ]
+
+    async def search_triplets_vector(
+        self,
+        query_embedding: list[float] | np.ndarray,
+        limit: int = 10,
+        min_similarity: float = 0.25,
+        user_id: str = "local:owner",
+    ) -> list[KnowledgeTriplet]:
+        """Busca semântica direta (`pgvector` HNSW) sobre fatos ativos do grafo."""
+        return await asyncio.to_thread(
+            self._sync_search_triplets_vector, query_embedding, limit, min_similarity, user_id
+        )
 
     async def search_triplets_lexical(
         self,

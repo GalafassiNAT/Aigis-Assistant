@@ -156,3 +156,26 @@ def test_identity_alias_predicates_and_or_tsquery_and_quiet_hours() -> None:
     dreamer.quiet_hours = "00:00-08:00"
     assert dreamer._is_in_quiet_hours(datetime(2026, 12, 30, 2, 10)) is True
     assert dreamer._is_in_quiet_hours(datetime(2026, 12, 30, 10, 0)) is False
+
+
+def test_spreading_activation_propagates_with_threshold_and_degree_norm() -> None:
+    from memory.graph_search import spread_activation
+
+    now = datetime.now(timezone.utc)  # noqa: UP017
+    t1 = SimpleNamespace(id=1, subject="Nick", predicate="eh_apelido_de", object="Alex", confidence=1.0, created_at=now, valid_to=None)
+    t2 = SimpleNamespace(id=2, subject="Alex", predicate="desenvolve", object="ProjetoZ", confidence=1.0, created_at=now, valid_to=None)
+    t3 = SimpleNamespace(id=3, subject="ProjetoZ", predicate="usa", object="Rust", confidence=1.0, created_at=now, valid_to=None)
+    t_old = SimpleNamespace(id=4, subject="Alex", predicate="mora_em", object="Antiga", confidence=1.0, created_at=now, valid_to=now)
+
+    ranked = spread_activation(
+        [(1.0, t1)],
+        [t1, t2, t3, t_old],
+        recency_fn=lambda _: 1.0,
+        damping=0.65,
+        min_activation=0.14,
+        limit=10,
+    )
+    ids = [t.id for _, t in ranked]
+    assert 1 in ids and 2 in ids
+    assert 4 not in ids  # aresta expirada (`valid_to` preenchido) nunca ativa
+    assert ranked[0][1].id == 1

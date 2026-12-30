@@ -216,9 +216,9 @@ async def process_timeline_batch():
                     )
                     conn.commit()
 
-            await storage.add_triplet(subj, pred, obj, user_id=target_user_id)
             phrase = f"{subj} {pred} {obj}"
             vec = get_embedding(phrase)
+            await storage.add_triplet(subj, pred, obj, user_id=target_user_id, embedding=vec)
             await storage.add_memory(
                 content=phrase,
                 embedding=vec,

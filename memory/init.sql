@@ -23,12 +23,15 @@ CREATE TABLE IF NOT EXISTS knowledge_triplets (
     confidence FLOAT DEFAULT 1.0,
     source VARCHAR(40) DEFAULT 'dialogue',
     raw_predicate VARCHAR(255) DEFAULT '',
+    embedding vector(384),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_triplets_active ON knowledge_triplets(user_id, valid_to);
 CREATE INDEX IF NOT EXISTS idx_triplets_tsv ON knowledge_triplets
 USING gin (to_tsvector('portuguese', subject || ' ' || predicate || ' ' || object));
+CREATE INDEX IF NOT EXISTS idx_triplets_embedding_hnsw ON knowledge_triplets
+USING hnsw (embedding vector_cosine_ops);
 
 -- Tabela de Perfis Psicológicos, Hábitos e Dinâmica Social
 CREATE TABLE IF NOT EXISTS user_profiles (

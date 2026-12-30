@@ -17,6 +17,7 @@ from typing import Any
 
 from loguru import logger
 
+from memory.graph_search import spread_activation
 from memory.ontology import resolve_alias_terms
 
 MEMORY_MISSES_LOG = Path("data/logs/memory_misses.jsonl")
@@ -182,9 +183,10 @@ async def retrieve_hybrid_context(
     linhas: list[str] = []
     vistos: set[str] = set()
 
-    # 1. Memórias: fusão vetorial (pgvector) + lexical (tsvector PT-BR) via RRF
+    # 1. Memórias: fusão vetorial (pgvector) + lexical (tsvector OR) via RRF
     vector_mems: list[Any] = []
     lexical_mems: list[Any] = []
+    query_vec: list[float] | None = None
     if embedding_fn is not None:
         try:
             query_vec = await asyncio.to_thread(embedding_fn, clean_q)
@@ -209,7 +211,7 @@ async def retrieve_hybrid_context(
         score_multiplier_fn=lambda m: recency_factor(getattr(m, "created_at", None)),
     )
 
-    # 2. Grafo bi-temporal: expande aliases de identidade em 1 salto + aplica recency_factor
+    # 2. Grafo bi-temporal: sementes densas (pgvector) + lexicais (tsvector OR) -> Spreading Activation
     matched_triplets: list[Any] = []
     all_triplets_fallback: list[Any] = []
     expanded_q = clean_q
@@ -221,22 +223,47 @@ async def retrieve_hybrid_context(
     except Exception:  # noqa: BLE001
         pass
 
+    lex_triplets: list[Any] = []
+    vec_triplets: list[Any] = []
     if hasattr(storage, "search_triplets_lexical"):
         try:
-            raw_matched = await storage.search_triplets_lexical(
+            lex_triplets = await storage.search_triplets_lexical(
                 expanded_q, limit=max(limit_triplets * 2, 12), user_id=user_id
             )
-            # Re-ranqueia pelo produto confiança * decaimento temporal (consistente com RRF)
-            raw_matched.sort(
-                key=lambda t: (
-                    float(getattr(t, "confidence", 1.0) or 1.0)
-                    * recency_factor(getattr(t, "created_at", None))
-                ),
-                reverse=True,
-            )
-            matched_triplets = raw_matched[:limit_triplets]
         except Exception as tr_err:  # noqa: BLE001
             logger.debug(f"[RAG] search_triplets_lexical indisponível, usando fallback: {tr_err}")
+
+    if query_vec is not None and hasattr(storage, "search_triplets_vector"):
+        try:
+            vec_triplets = await storage.search_triplets_vector(
+                query_vec, limit=max(limit_triplets, 8), min_similarity=0.28, user_id=user_id
+            )
+        except Exception as tv_err:  # noqa: BLE001
+            logger.debug(f"[RAG] search_triplets_vector indisponível: {tv_err}")
+
+    if lex_triplets or vec_triplets:
+        fused_seeds = reciprocal_rank_fusion(
+            vec_triplets,
+            lex_triplets,
+            key_fn=lambda t: f"{getattr(t, 'id', '')}:{_triplet_line(t)}",
+            k=20,
+            score_multiplier_fn=lambda t: (
+                float(getattr(t, "confidence", 1.0) or 1.0)
+                * recency_factor(getattr(t, "created_at", None))
+            ),
+        )
+        max_seed = fused_seeds[0][0] if fused_seeds else 1.0
+        norm_seeds = [(sc / max(max_seed, 1e-6), item) for sc, item in fused_seeds]
+        if all_triplets_fallback:
+            activated = spread_activation(
+                norm_seeds,
+                all_triplets_fallback,
+                recency_fn=recency_factor,
+                limit=limit_triplets,
+            )
+            matched_triplets = [t for _, t in activated]
+        else:
+            matched_triplets = [t for _, t in norm_seeds[:limit_triplets]]
 
     if not matched_triplets:
         if not all_triplets_fallback:
