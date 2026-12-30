@@ -189,7 +189,7 @@ def sanitize_messages_for_cloud(messages: list[dict[str, Any]]) -> list[dict[str
 class ModelRouter:
     """Singleton responsável por selecionar o backend LLM/VLM (Local-First com Fallback)."""
 
-    _instance: "ModelRouter | None" = None
+    _instance: ModelRouter | None = None
     _HEALTH_TTL_SECONDS: float = 5.0
 
     def __init__(self) -> None:
@@ -206,7 +206,7 @@ class ModelRouter:
         self.reload_config()
 
     @classmethod
-    def get_instance(cls) -> "ModelRouter":
+    def get_instance(cls) -> ModelRouter:
         if cls._instance is None:
             cls._instance = cls()
         return cls._instance
@@ -230,6 +230,7 @@ class ModelRouter:
         self.local_model = env_alias or self.role_to_preset.get("fast") or DEFAULT_LOCAL_MODEL
         self.local_fast_preset = (
             (os.getenv("LLAMA_FAST_PRESET") or "").strip()
+            or env_alias
             or self.role_to_preset.get("fast")
             or self.local_model
         )

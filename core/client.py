@@ -72,7 +72,7 @@ client = AsyncOpenAI(
 )
 
 MODEL_ALIAS = os.getenv("LLAMA_MODEL_ALIAS", "qwen-coder")
-LOCAL_CTX_CHARS_BUDGET = 24000
+LOCAL_CTX_CHARS_BUDGET = 16000
 
 
 def is_code_mode_enabled() -> bool:
