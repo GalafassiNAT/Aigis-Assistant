@@ -22,7 +22,23 @@ def test_system_prompt_documents_code_mode_and_feminine_persona() -> None:
     assert "run_sandbox" in prompt
     assert "call_tool" in prompt
     assert "feminino" in prompt.lower()
+    assert "Limites reais" in prompt
     assert len(prompt) < 6000
+
+
+def test_extract_discord_embeds_block() -> None:
+    from interfaces.discord_bot import extract_discord_embeds_block
+
+    fake_emb = SimpleNamespace(
+        title="Perfil Exemplo",
+        description="Resumo público da página",
+        url="https://example.com/profile",
+    )
+    out = extract_discord_embeds_block([fake_emb])
+    assert "[Fonte: preview público Discord Embed]" in out
+    assert "Título: Perfil Exemplo" in out
+    assert "Descrição: Resumo público da página" in out
+    assert extract_discord_embeds_block([]) == ""
 
 
 def test_guard_catches_url_scrape_lie_and_fake_templates() -> None:

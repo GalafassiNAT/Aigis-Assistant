@@ -119,6 +119,28 @@ async def log_chat(
     )
 
 
+def extract_discord_embeds_block(embeds: list) -> str:
+    """Extrai resumos públicos de `message.embeds` do Discord (0% GPU, sem scraping)."""
+    parts: list[str] = []
+    for emb in embeds or []:
+        title = (getattr(emb, "title", None) or "").strip()
+        desc = (getattr(emb, "description", None) or "").strip()
+        url = (getattr(emb, "url", None) or "").strip()
+        if not (title or desc):
+            continue
+        lines = []
+        if title:
+            lines.append(f"Título: {title}")
+        if desc:
+            lines.append(f"Descrição: {desc[:600]}")
+        if url:
+            lines.append(f"URL: {url}")
+        parts.append("\n".join(lines))
+    if not parts:
+        return ""
+    return "[Fonte: preview público Discord Embed]\n" + "\n---\n".join(parts[:3])
+
+
 def should_intervene_heuristically(content: str) -> bool:
     """Heurística leve: detecta se a conversa cita projetos-chave ou termos técnicos relevantes."""
     texto = content.lower()
@@ -330,7 +352,10 @@ async def on_message(message: discord.Message):
             except Exception as e:
                 anexos_desc.append(f"- Anexo {att.filename}: Falha ao salvar ({e})")
 
+    embed_block = extract_discord_embeds_block(getattr(message, "embeds", []))
     conteudo = clean_caption
+    if embed_block:
+        conteudo = (conteudo + "\n\n" if conteudo else "") + embed_block
     if anexos_desc:
         conteudo = (conteudo + "\n" if conteudo else "") + "\n".join(anexos_desc)
 
