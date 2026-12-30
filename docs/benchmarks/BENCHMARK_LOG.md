@@ -57,3 +57,17 @@ Dados brutos: [`react_vs_codemode.jsonl`](react_vs_codemode.jsonl) (via [`tests/
 | **`aigis-qwen36-moe`** (`35B-A3B UD-IQ4_XS`, `17G`) | 8K / `q8_0` | 20935.1 ms (`1346t`) | 437.0 / 438.7 ms | **26.36** | **6046.1** (2130 livre) | 435.7 | `3/3` | **`3/3`** | `n-cpu-moe=36`; **`+13.1%` vs `Qwen3-30B-A3B`** |
 
 > \* **Caveat metodológico:** `qwen-coder` e `aigis-qwen35` foram executados às `16:32–16:33` (24 tools, `12.262 chars`, `-92.03%`, pré-`83cf63a`); os 4 modelos novos rodaram às `20:10–20:13` (25 tools, `11.744 chars`, `-91.68%`, pós-`83cf63a` com `prompts/system.md` alinhado ao Code Mode). Métricas de `tok/s`/VRAM são diretamente comparáveis; para comparação estritamente controlada de acerto, re-executar `qwen-coder` no novo prompt.
+
+---
+
+## Fase 5 — Ablação Controlada Passo B: `Qwen3.5-9B-IQ4_XS` Base vs `--lora` SFT vs `--lora` SFT+DPO (2026-12-30)
+
+Mesmo GGUF base (`Qwen3.5-9B-IQ4_XS`, 16K `q8_0`), mesmo prompt e mesmos adaptadores F16 (`56 MiB`, treinados na NVIDIA L4 — `164` SFT / `87` DPO anônimos).
+
+| Variante | Cold TTFT | Warm TTFT (`w1 / w2`) | Decode (`tok/s`) | VRAM usada (Livre) | GTT (MiB) | ReAct (3) | Code Mode (3) | Latência Code Mode | `pred_n` médio CM |
+| :--- | ---: | :---: | ---: | :---: | ---: | :---: | :---: | :---: | ---: |
+| **`aigis-qwen35-iq4`** *(Base)* | 4027 ms | 142.7 / 138.9 ms | **44.97** | 6835.9 (1340 livre) | 379.7 | `3/3` | **`3/3`** | `[4256, 1033, 1031] ms` | 57.0 tok |
+| **`aigis-qwen35-sft`** *(+LoRA SFT)* | 4529 ms | 153.5 / 149.5 ms | **42.98** (`-4.4%`) | 6887.0 (+51 MiB) | 377.7 | `2/3` | **`3/3`** | `[3415, 1060, 781] ms` | **33.7 tok** |
+| **`aigis-qwen35-dpo`** *(+LoRA SFT+DPO)* | 4478 ms | 153.9 / 149.7 ms | **42.98** (`-4.4%`) | 6883.7 (+48 MiB) | 371.7 | `2/3` | **`3/3`** | **`[3074, 1056, 779] ms`** | **29.0 tok** |
+
+- **Achado:** `--lora` custou apenas `-4.4%` `tok/s` e `+48 MiB` VRAM (`merge` + `imatrix` recupera os `44.97 tok/s`), mas cortou tokens de chamada em **`-49%`** (`57.0 → 29.0 tok`) e acelerou a latência ponta-a-ponta do Code Mode em **`-24%` a `-28%`**, levando `list_and_filter_py` direto para `run_sandbox`.
