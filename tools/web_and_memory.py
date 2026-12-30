@@ -248,6 +248,7 @@ async def search_memory(query: str) -> str:
     try:
         from core.context import get_local_user
         from memory.embeddings import get_embedding
+        from memory.ontology import IDENTITY_ALIAS_PREDICATES
         from memory.rag_retriever import retrieve_hybrid_context
         from memory.storage import MemoryStorage
 
@@ -261,6 +262,18 @@ async def search_memory(query: str) -> str:
             limit_memories=5,
             limit_triplets=10,
         )
+        # Se a busca não trouxe arestas do grafo, inclui arestas ativas de identidade da ontologia
+        if "[Memória: grafo" not in ctx:
+            all_t = await storage.get_all_triplets(user_id=uid)
+            id_lines = [
+                f"- [Memória: grafo | identidade] {t.subject} -> {t.predicate} -> {t.object}"
+                for t in all_t
+                if getattr(t, "valid_to", None) is None
+                and str(getattr(t, "predicate", "")) in IDENTITY_ALIAS_PREDICATES
+            ]
+            if id_lines:
+                header = "\n\n# Contexto Relevante da Memória Permanente:\n" if not ctx.strip() else "\n"
+                ctx = ctx.rstrip() + header + "\n".join(id_lines)
         return json.dumps(
             {
                 "success": True,
