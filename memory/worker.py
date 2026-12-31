@@ -35,11 +35,13 @@ persona_mgr = PersonaManager.get_instance()
 curator = DatasetCurator.get_instance()
 
 COGNITIVE_EXTRACTION_PROMPT = """Você é o motor cognitivo e de auto-reflexão da Aigis (IA assistente pessoal local).
-Sua função é analisar os diálogos recentes entre o usuário e a Aigis e extrair conhecimento multidimensional para a evolução da assistente.
+Sua função é analisar APENAS as falas enviadas pelo USUÁRIO abaixo e extrair conhecimento multidimensional duradouro sobre o usuário e seus projetos.
 
 Você deve extrair 5 dimensões em um único JSON estruturado:
 
-1. "facts": Fatos objetivos duradouros (ex: projetos, ferramentas, fatos técnicos).
+1. "facts": Fatos objetivos duradouros ditos pelo usuário (ex: projetos, ferramentas, fatos técnicos).
+   - O sujeito ("subject") de algo que o usuário usa/estuda/faz DEVE ser "Usuário" (ou a entidade/ferramenta específica). NUNCA atribua hábitos ou ferramentas do usuário ao sujeito "Aigis".
+   - Evite o predicado genérico "relacionado_a" quando houver um predicado mais preciso (ex: "usa", "estuda", "trabalha_em", "eh_apelido_de").
    - "subject", "predicate", "object", "is_correction" (true se corrigiu um erro anterior).
 2. "profile_traits": Hábitos, preferências subjetivas, ritmo biológico, opiniões ou dinâmica social do usuário.
    - "category": 'habito', 'preferencia', 'estilo_pensamento', 'estado_emocional', 'relacao_social', 'meta_pessoal'.
@@ -67,6 +69,21 @@ Responda ESTRITAMENTE em formato JSON:
   "persona_learning": null
 }
 """
+
+
+def _normalize_user_fact(subj: str, pred: str, obj: str) -> tuple[str, str, str] | None:
+    """Normaliza fatos extraídos de falas exclusivas do usuário.
+
+    Impede que o extrator atribua ferramentas/hábitos do usuário à própria Aigis.
+    """
+    s, p, o = subj.strip(), pred.strip(), obj.strip()
+    if not s or not p or not o:
+        return None
+    if s.lower() in {"aigis", "assistant", "assistente", "bot", "ia"}:
+        s = "Usuário"
+    if s.lower() == o.lower():
+        return None
+    return s, p, o
 
 
 def _get_worker_state() -> int:
@@ -202,16 +219,26 @@ async def process_timeline_batch():
     # 1. Consolida fatos no Grafo e vetores
     facts = insights.get("facts", [])
     for f in facts:
-        subj = f.get("subject", "").strip()
-        pred = f.get("predicate", "").strip()
-        obj = f.get("object", "").strip()
+        normalized = _normalize_user_fact(
+            str(f.get("subject", "")),
+            str(f.get("predicate", "")),
+            str(f.get("object", "")),
+        )
         is_corr = bool(f.get("is_correction", False))
 
-        if subj and pred and obj:
+        if normalized:
+            subj, pred, obj = normalized
             if is_corr:
                 with storage._get_connection() as conn, conn.cursor() as cur:
                     cur.execute(
-                        "DELETE FROM knowledge_triplets WHERE user_id = %s AND subject ILIKE %s AND predicate ILIKE %s;",
+                        """
+                        UPDATE knowledge_triplets
+                        SET valid_to = CURRENT_TIMESTAMP
+                        WHERE user_id = %s
+                          AND subject ILIKE %s
+                          AND predicate ILIKE %s
+                          AND valid_to IS NULL;
+                        """,
                         (target_user_id, subj, pred),
                     )
                     conn.commit()

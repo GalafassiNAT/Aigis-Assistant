@@ -122,6 +122,7 @@ def test_idle_dreamer_boredom_persists_reflection_and_emits_proactive_question(
         reflections_dir=reflections,
     )
     monkeypatch.setattr(dreamer, "is_gpu_free_for_idle_work", lambda: (True, "gpu_free"))
+    monkeypatch.setattr(dreamer, "_is_in_quiet_hours", lambda: False)
 
     entry = asyncio.run(dreamer.run_boredom_curiosity_cycle())
     assert entry is not None
@@ -227,6 +228,7 @@ def test_idle_dreamer_daily_mood_distillation_caches_by_mtime_and_feeds_snapshot
         config_path=cfg_path,
     )
     monkeypatch.setattr(dreamer, "is_gpu_free_for_idle_work", lambda: (True, "gpu_free"))
+    monkeypatch.setattr(dreamer, "_is_in_quiet_hours", lambda: False)
 
     res1 = asyncio.run(dreamer.run_daily_mood_distillation_cycle())
     assert res1 is not None
@@ -346,6 +348,7 @@ def test_idle_dreamer_end_of_day_gate_skips_today_before_target_hour(
         config_path=cfg_path,
     )
     monkeypatch.setattr(dreamer, "is_gpu_free_for_idle_work", lambda: (True, "gpu_free"))
+    monkeypatch.setattr(dreamer, "_is_in_quiet_hours", lambda: False)
 
     # Às 14h (< 20h), destila apenas a nota de ontem e preserva a de hoje para o fim do dia
     res_day = asyncio.run(dreamer.run_daily_mood_distillation_cycle(current_hour=14))
