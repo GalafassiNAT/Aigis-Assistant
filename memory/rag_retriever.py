@@ -294,6 +294,13 @@ async def retrieve_hybrid_context(
     ):
         extras = all_triplets_fallback or await storage.get_all_triplets(user_id=user_id)
         active_extras = [t for t in extras if getattr(t, "valid_to", None) is None]
+        active_extras.sort(
+            key=lambda t: (
+                float(getattr(t, "confidence", 1.0) or 1.0),
+                getattr(t, "created_at", None) or datetime.min.replace(tzinfo=timezone.utc),  # noqa: UP017
+            ),
+            reverse=True,
+        )
         for t in active_extras[:5]:
             fato = _triplet_line(t)
             if fato not in vistos:
