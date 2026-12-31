@@ -76,7 +76,7 @@ def test_retrieve_hybrid_context_skips_greetings_and_fuses_sources() -> None:
     ctx = asyncio.run(
         retrieve_hybrid_context("arquitetura RapidVideOCR", st, "u1", embedding_fn=lambda q: [0.1])
     )
-    assert "Aigis -> usa -> pgvector" in ctx
+    assert "Aigis usa pgvector" in ctx
     assert "Memória semântica sobre arquitetura." in ctx
     assert "Match lexical exato de RapidVideOCR." in ctx
 

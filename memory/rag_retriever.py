@@ -151,19 +151,23 @@ def reciprocal_rank_fusion(
 
 
 def _format_source_tag(kind: str, obj: Any) -> str:
+    """Formata proveniência em prosa natural (sem tags `[Memória: ...]` vazáveis)."""
     dt = getattr(obj, "created_at", None)
     date_s = dt.strftime("%Y-%m-%d") if isinstance(dt, datetime) else ""
     src = str(getattr(obj, "source", "") or "").strip()
-    parts = [kind]
+    label = "fato" if kind == "grafo" else "lembrança"
+    details: list[str] = []
     if date_s:
-        parts.append(date_s)
+        details.append(f"{label} de {date_s}")
     if src:
-        parts.append(src)
-    return f"[Memória: {' | '.join(parts)}]"
+        details.append(f"fonte: {src}")
+    return f"({', '.join(details)})" if details else ""
 
 
 def _triplet_line(t: Any) -> str:
-    return f"{t.subject} -> {t.predicate} -> {t.object}"
+    subj = "Usuário" if t.subject == "local:owner" else str(t.subject)
+    pred = str(t.predicate).replace("_", " ")
+    return f"{subj} {pred} {t.object}"
 
 
 async def retrieve_hybrid_context(
@@ -285,7 +289,8 @@ async def retrieve_hybrid_context(
         fato = _triplet_line(t)
         if fato not in vistos:
             vistos.add(fato)
-            linhas.append(f"- {_format_source_tag('grafo', t)} {fato}")
+            tag = _format_source_tag("grafo", t)
+            linhas.append(f"- {tag} {fato}" if tag else f"- {fato}")
 
     # Para perguntas reflexivas curtas sem match lexical direto, traz até 5 fatos ativos recentes
     if len(linhas) < 3 and any(
@@ -305,13 +310,15 @@ async def retrieve_hybrid_context(
             fato = _triplet_line(t)
             if fato not in vistos:
                 vistos.add(fato)
-                linhas.append(f"- {_format_source_tag('grafo', t)} {fato}")
+                tag = _format_source_tag("grafo", t)
+            linhas.append(f"- {tag} {fato}" if tag else f"- {fato}")
 
     for _, m in fused_mems[:limit_memories]:
         content = str(getattr(m, "content", ""))
         if content and content not in vistos:
             vistos.add(content)
-            linhas.append(f"- {_format_source_tag('episódica', m)} {content}")
+            tag = _format_source_tag("episódica", m)
+            linhas.append(f"- {tag} {content}" if tag else f"- {content}")
 
     if linhas:
         return "\n\n# Contexto Relevante da Memória Permanente:\n" + "\n".join(linhas)

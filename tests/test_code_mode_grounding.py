@@ -88,5 +88,6 @@ def test_rag_retriever_labels_provenance_source_and_date() -> None:
     ctx = asyncio.run(
         retrieve_hybrid_context("Aigis Code Mode", _FakeStorage(), "u1", embedding_fn=lambda q: [0.1])
     )
-    assert "[Memória: grafo | 2026-12-01 | dialogue]" in ctx
-    assert "[Memória: episódica | 2026-12-01]" in ctx
+    assert "(fato de 2026-12-01, fonte: dialogue)" in ctx
+    assert "(lembrança de 2026-12-01)" in ctx
+    assert "[Memória:" not in ctx

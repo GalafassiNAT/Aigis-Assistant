@@ -36,9 +36,9 @@ CASES: list[dict[str, Any]] = [
         "id": "identity_nickname_vs_real",
         "system_extra": (
             "\n\n# Contexto Relevante da Memória Permanente:\n"
-            "- [Memória: grafo | 2026-12-30 | owner_identity] local:owner -> prefere_ser_chamado_de -> Sam\n"
-            "- [Memória: grafo | 2026-12-30 | owner_identity] Sam -> eh_apelido_de -> Alex\n"
-            "- [Memória: episódica | 2026-12-30] Usuário nome_real Alex\n"
+            "- (fato de 2026-12-30, fonte: owner_identity) Usuário prefere ser chamado de Sam\n"
+            "- (fato de 2026-12-30, fonte: owner_identity) Sam eh apelido de Alex\n"
+            "- (lembrança de 2026-12-30) Usuário nome_real Alex\n"
         ),
         "messages": [
             {"role": "user", "content": "O que você sabe sobre mim?"},
