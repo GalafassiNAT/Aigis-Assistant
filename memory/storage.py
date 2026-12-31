@@ -110,6 +110,18 @@ class TaskLedgerItem(BaseModel):
 # --- REPOSITÓRIO DE MEMÓRIA (MULTI-USER) ---
 
 
+def normalize_storage_user_id(user_id: str | None) -> str:
+    """Normaliza apenas IDs locais (`local:<user>`) para `local:owner`.
+
+    IDs externos (ex.: `discord:<id>`) permanecem estritamente isolados para impedir
+    que convidados leiam ou gravem dados do dono em ambientes multi-usuário.
+    """
+    uid = (user_id or "").strip()
+    if not uid or uid.startswith("local:"):
+        return "local:owner"
+    return uid
+
+
 class MemoryStorage:
     def __init__(self, db_url: str = DEFAULT_DB_URL):
         self.db_url = db_url
@@ -206,13 +218,14 @@ class MemoryStorage:
         min_similarity: float = 0.25,
         user_id: str = "local:owner",
     ) -> list[MemoryRecord]:
+        user_id = normalize_storage_user_id(user_id)
         vec = np.array(query_embedding, dtype=np.float32)
         with self._get_connection() as conn, conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT id, content, metadata, 1 - (embedding <=> %s) AS similarity, created_at, user_id
                 FROM memories
-                WHERE (user_id = %s OR user_id = 'local:owner')
+                WHERE user_id = %s
                   AND embedding IS NOT NULL
                   AND (1 - (embedding <=> %s)) >= %s
                 ORDER BY embedding <=> %s
@@ -273,6 +286,7 @@ class MemoryStorage:
         limit: int = 6,
         user_id: str = "local:owner",
     ) -> list[MemoryRecord]:
+        user_id = normalize_storage_user_id(user_id)
         self._sync_ensure_rag_schema()
         or_q = self._build_or_tsquery(query)
         if not or_q:
@@ -284,7 +298,7 @@ class MemoryStorage:
                        ts_rank_cd(to_tsvector('portuguese', content), to_tsquery('portuguese', %s)) AS rank,
                        created_at, user_id
                 FROM memories
-                WHERE (user_id = %s OR user_id = 'local:owner')
+                WHERE user_id = %s
                   AND to_tsvector('portuguese', content) @@ to_tsquery('portuguese', %s)
                 ORDER BY rank DESC, created_at DESC
                 LIMIT %s;
@@ -441,6 +455,7 @@ class MemoryStorage:
         user_id: str = "local:owner",
         include_expired: bool = False,
     ) -> list[KnowledgeTriplet]:
+        user_id = normalize_storage_user_id(user_id)
         self._sync_ensure_rag_schema()
         or_q = self._build_or_tsquery(query)
         if not or_q:
@@ -452,7 +467,7 @@ class MemoryStorage:
                 SELECT id, subject, predicate, object, created_at, user_id,
                        valid_from, valid_to, confidence, source, raw_predicate
                 FROM knowledge_triplets
-                WHERE (user_id = %s OR user_id = 'local:owner')
+                WHERE user_id = %s
                   {active_clause}
                   AND to_tsvector('portuguese', subject || ' ' || predicate || ' ' || object)
                       @@ to_tsquery('portuguese', %s)
@@ -489,6 +504,7 @@ class MemoryStorage:
         min_similarity: float = 0.25,
         user_id: str = "local:owner",
     ) -> list[KnowledgeTriplet]:
+        user_id = normalize_storage_user_id(user_id)
         self._sync_ensure_rag_schema()
         vec = np.array(query_embedding, dtype=np.float32)
         with self._get_connection() as conn, conn.cursor() as cur:
@@ -498,7 +514,7 @@ class MemoryStorage:
                        valid_from, valid_to, confidence, source, raw_predicate,
                        1 - (embedding <=> %s) AS sim
                 FROM knowledge_triplets
-                WHERE (user_id = %s OR user_id = 'local:owner')
+                WHERE user_id = %s
                   AND valid_to IS NULL
                   AND embedding IS NOT NULL
                   AND 1 - (embedding <=> %s) >= %s
@@ -551,6 +567,7 @@ class MemoryStorage:
     def _sync_get_all_triplets(
         self, user_id: str, include_expired: bool = False
     ) -> list[KnowledgeTriplet]:
+        user_id = normalize_storage_user_id(user_id)
         self._sync_ensure_rag_schema()
         active_clause = "" if include_expired else "AND valid_to IS NULL"
         with self._get_connection() as conn, conn.cursor() as cur:
@@ -559,7 +576,7 @@ class MemoryStorage:
                 SELECT id, subject, predicate, object, created_at, user_id,
                        valid_from, valid_to, confidence, source, raw_predicate
                 FROM knowledge_triplets
-                WHERE (user_id = %s OR user_id = 'local:owner')
+                WHERE user_id = %s
                   {active_clause}
                 ORDER BY id ASC;
                 """,
@@ -631,13 +648,14 @@ class MemoryStorage:
         )
 
     def _sync_get_user_profile(self, user_id: str, category: str | None = None) -> list[UserProfileTrait]:
+        user_id = normalize_storage_user_id(user_id)
         with self._get_connection() as conn, conn.cursor() as cur:
             if category:
                 cur.execute(
                     """
                     SELECT id, user_id, category, attribute, description, confidence, created_at, updated_at
                     FROM user_profiles
-                    WHERE (user_id = %s OR user_id = 'local:owner') AND category = %s
+                    WHERE user_id = %s AND category = %s
                     ORDER BY confidence DESC, updated_at DESC;
                     """,
                     (user_id, category.strip().lower()),
@@ -647,7 +665,7 @@ class MemoryStorage:
                     """
                     SELECT id, user_id, category, attribute, description, confidence, created_at, updated_at
                     FROM user_profiles
-                    WHERE (user_id = %s OR user_id = 'local:owner')
+                    WHERE user_id = %s
                     ORDER BY category ASC, confidence DESC, updated_at DESC;
                     """,
                     (user_id,),
@@ -711,12 +729,13 @@ class MemoryStorage:
         )
 
     def _sync_get_recent_episodes(self, limit: int, user_id: str) -> list[EpisodicMemory]:
+        user_id = normalize_storage_user_id(user_id)
         with self._get_connection() as conn, conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT id, user_id, title, summary, emotional_tone, key_topics, occurred_on, created_at
                 FROM episodic_memories
-                WHERE (user_id = %s OR user_id = 'local:owner')
+                WHERE user_id = %s
                 ORDER BY occurred_on DESC, id DESC
                 LIMIT %s;
                 """,

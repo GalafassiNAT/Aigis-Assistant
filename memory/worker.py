@@ -214,7 +214,14 @@ async def process_timeline_batch():
         else {}
     )
 
-    target_user_id = "local:owner"
+    # Resolve o user_id autenticado a partir dos eventos do usuário (legado sem user_id cai em local:owner)
+    user_ids = {
+        str((ev.get("metadata") or {}).get("user_id") or "").strip()
+        for ev in events
+        if str(ev.get("author", "")).lower() not in ("aigis", "assistant")
+    }
+    user_ids.discard("")
+    target_user_id = next(iter(user_ids)) if len(user_ids) == 1 else "local:owner"
 
     # 1. Consolida fatos no Grafo e vetores
     facts = insights.get("facts", [])

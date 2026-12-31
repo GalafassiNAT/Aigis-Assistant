@@ -89,20 +89,14 @@ def _estimate_chars(msgs: list[dict]) -> int:
 
 
 def _pop_oldest_history_entry(msgs: list[dict]) -> bool:
-    """Remove a entrada mais antiga do histórico preservando `system[0]` e a última query `user`."""
-    if len(msgs) <= 2:
-        return False
-    # Nunca remove a última mensagem de usuário (exigida pelo template Jinja em multi-step tool calling).
-    last_user_idx = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=-1)
-    if last_user_idx <= 1:
+    """Remove a entrada mais antiga preservando `system[0]` e a última query `user`."""
+    if len(msgs) <= 2 or max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=-1) <= 1:
         return False
     removed = msgs.pop(1)
-    if removed.get("tool_calls"):
-        while len(msgs) > 2 and msgs[1].get("role") == "tool":
-            # Não avança além da última mensagem de usuário
-            if max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=-1) <= 1:
-                break
-            msgs.pop(1)
+    while removed.get("tool_calls") and len(msgs) > 2 and msgs[1].get("role") == "tool":
+        if max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=-1) <= 1:
+            break
+        msgs.pop(1)
     return True
 
 
