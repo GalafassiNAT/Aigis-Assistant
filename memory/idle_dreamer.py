@@ -268,9 +268,24 @@ class IdleDreamer:
                 candidates.append((1, -mtime, md_path))
 
         candidates.sort(key=lambda item: (item[0], item[1]))
+        # Diversifica por pasta: prioriza 1 nota por diretório antes de repetir o mesmo tópico
+        diversified: list[tuple[int, float, Path]] = []
+        deferred: list[tuple[int, float, Path]] = []
+        seen_folders: set[str] = set()
+        for item in candidates:
+            folder_key = item[2].parent.as_posix()
+            if folder_key not in seen_folders:
+                seen_folders.add(folder_key)
+                diversified.append(item)
+            else:
+                deferred.append(item)
+        ordered_candidates = diversified + deferred
+
         selected: list[dict[str, Any]] = []
 
-        for priority, _neg_mtime, md_path in candidates[:max_notes]:
+        for priority, _neg_mtime, md_path in ordered_candidates:
+            if len(selected) >= max_notes:
+                break
             rel = str(md_path.relative_to(self.vault_path))
             try:
                 raw_text = md_path.read_text(encoding="utf-8", errors="replace").strip()

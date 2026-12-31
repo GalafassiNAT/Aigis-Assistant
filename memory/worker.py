@@ -244,6 +244,23 @@ async def process_timeline_batch():
                     conn.commit()
 
             phrase = f"{subj} {pred} {obj}"
+            with storage._get_connection() as conn, conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT 1 FROM knowledge_triplets
+                    WHERE user_id = %s
+                      AND LOWER(subject) = LOWER(%s)
+                      AND LOWER(predicate) = LOWER(%s)
+                      AND LOWER(object) = LOWER(%s)
+                      AND valid_to IS NULL
+                    LIMIT 1;
+                    """,
+                    (target_user_id, subj, pred, obj),
+                )
+                already_exists = cur.fetchone() is not None
+            if already_exists and not is_corr:
+                logger.debug(f"[CognitiveWorker] Triplo duplicado ignorado: {subj} -> {pred} -> {obj}")
+                continue
             vec = get_embedding(phrase)
             await storage.add_triplet(subj, pred, obj, user_id=target_user_id, embedding=vec)
             await storage.add_memory(
