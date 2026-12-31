@@ -76,3 +76,15 @@ Mesmo GGUF base (`Qwen3.5-9B-IQ4_XS`, 16K `q8_0`), mesmo prompt e mesmos adaptad
 - **Isolamento controlado (`llama.cpp 627e27c65`):** re-medir o `Base` (`aigis-qwen35-iq4`) na mesma build Vulkan isolou as duas fontes de ganho:
   1. **Motor (`b12017 → 627e27c65`):** trouxe **`+4.5%` `tok/s`** (`44.97 → 47.00`), **`-23.3%` warm TTFT** (`138.9 → 106.6 ms`), **`-247 MiB` VRAM** e **`-116 MiB` GTT**.
   2. **Fine-tuning `merge+imatrix` (vs Base na mesma build):** custo quase nulo de decode (**`-1.2%`**, `46.45` vs `47.00 tok/s`, vs `-4.4%` no `--lora`), mas cortou **`-35.1%` de tokens no Code Mode** (`59.0 → 38.3 tok`) e reduziu a latência média ponta-a-ponta em **`-20.6%`** (`1971 → 1564 ms`; `rapidvideocr_path`: **`-29.1%`**).
+
+---
+
+## Fase 6 — Ablação MoE `Qwen3.6-35B-A3B` (`n-cpu-moe` + `load-mode=none`, `627e27c65` — 2026-12-31)
+
+| Preset | `n-cpu-moe` / `load-mode` | Warm TTFT (`w2`) | Decode (`tok/s`) | VRAM usada (Livre) | GTT (MiB) | ReAct (3) | Code Mode (3) | Latências CM (`ms`) |
+| :--- | :---: | ---: | ---: | :---: | ---: | :---: | :---: | :---: |
+| `aigis-qwen36-moe` | `36` / default (`b12017`) | 438.7 ms | 25.92 | **6046.1** (2130 livre) | **435.7** | `3/3` | `3/3` | `[9306, 2034, 1994]` |
+| **`aigis-qwen36-c34`** | `34` / `none` (`627e27c65`) | 414.0 ms | **29.95** (`+15.5%`) | 6494.3 (1682 livre) | 12874.5 | `3/3` | `3/3` | `[6351, 5858, 1741]` |
+| **`aigis-qwen36-c32`** | `32` / `none` (`627e27c65`) | **409.0 ms** | **30.97** (`+19.5%`) | 7208.5 (968 livre) | 12158.5 | `3/3` | `3/3` | `[6122, 4617, 1700]` |
+
+- **Achado:** com `load-mode = none`, `c32` alocando `~12.2 GiB` em GTT (32 GiB DDR4) chegou a **`30.97 tok/s`** (**`+32.9%` vs `Qwen3-30B-A3B` `23.30 tok/s`**), mantendo **`968 MiB` de VRAM livres** e `3/3` em ambos os paradigmas. Trade-off: `~12–13 GiB` de RAM/GTT comprometidos (piora em jogos pesados/desktop carregado).

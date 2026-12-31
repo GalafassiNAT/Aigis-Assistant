@@ -253,6 +253,9 @@ def create_file(path: str, content: str = "") -> str:
             return json.dumps({"success": False, "error": f"Acesso negado para criar arquivo em '{p}'."})
 
         p.parent.mkdir(parents=True, exist_ok=True)
+        # Corrige `\n` literal vindo de escape duplo em chamadas Code Mode para texto/Markdown
+        if p.suffix.lower() in {".md", ".txt"} and "\n" not in content and "\\n" in content:
+            content = content.replace("\\n", "\n")
         p.write_text(content, encoding="utf-8")
         verified = p.exists() and p.is_file()
         return json.dumps(
