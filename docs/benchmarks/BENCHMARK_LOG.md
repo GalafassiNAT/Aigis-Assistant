@@ -71,7 +71,8 @@ Mesmo GGUF base (`Qwen3.5-9B-IQ4_XS`, 16K `q8_0`), mesmo prompt e mesmos adaptad
 | **`aigis-qwen35-dpo`** *(+LoRA SFT+DPO)* | 4478 ms | 153.9 / 149.7 ms | **42.98** (`-4.4%`) | 6883.7 (+48 MiB) | 371.7 | `2/3` | **`3/3`** | **`[3074, 1056, 779] ms`** | **29.0 tok** |
 | **`aigis-qwen35-merged`** *(Merge+imatrix, `627e27c65`)* | 7443 ms | 113.7 / 108.1 ms | **46.45** (`-1.2%` vs Base `627e27c65`) | 6696.0 (1480 livre) | 394.0 | `2/3` | **`3/3`** | **`[2836, 938, 920] ms`** | **38.3 tok** |
 | **`aigis-qwen35-iq4`** *(Base, `627e27c65` — controle)* | 4000 ms | **109.1 / 106.6 ms** | **47.00** (`+4.5%` vs `b12017`) | **6589.1** (1587 livre) | **264.1** | `3/3` | **`3/3`** | `[4001, 936, 977] ms` | 59.0 tok |
-| **`aigis-qwen35-dpo`** *(v2 `--lora`, `627e27c65`)* | 11282 ms | 124.1 / 118.3 ms | **45.03** (`-4.2%` vs Base) | 6891.4 (1285 livre) | 298.1 | `2/3` | **`3/3`** | **`[3074, 1025, 697] ms`** | — |
+| **`aigis-qwen35-dpo`** *(v2 `--lora`, `627e27c65`)* | 11282 ms | 124.1 / 118.3 ms | **45.03** (`-4.2%` vs Base) | 6891.4 (1285 livre) | 298.1 | `2/3` | **`3/3`** | `[3074, 1025, 697] ms` | — |
+| **`aigis-qwen35-dpo`** *(v2.1 `--lora`, 1ep/`lr=2e-6`/`beta=0.2`)* | 7354 ms | 122.1 / **115.8 ms** | **44.91** (`-4.4%` vs Base) | 6935.6 (1240 livre) | 304.1 | `2/3` | **`3/3`** | **`[2654, 978, 692] ms`** | — |
 
 - **Achado:** `--lora` custou apenas `-4.4%` `tok/s` e `+48 MiB` VRAM, mas cortou tokens de chamada em **`-49%`** (`57.0 → 29.0 tok`) e acelerou a latência ponta-a-ponta do Code Mode em **`-24%` a `-28%`**, levando `list_and_filter_py` direto para `run_sandbox`.
 - **Isolamento controlado (`llama.cpp 627e27c65`):** re-medir o `Base` (`aigis-qwen35-iq4`) na mesma build Vulkan isolou as duas fontes de ganho:
