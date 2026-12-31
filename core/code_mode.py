@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import difflib
 import inspect
 import json
 import os
@@ -212,10 +213,35 @@ def build_bwrap_command(bwrap_bin: str | None = None) -> list[str]:
     return cmd
 
 
+def _unknown_tool_error(name: str, registry: dict[str, Callable[..., Any]]) -> ValueError:
+    """Sugere ferramentas reais próximas quando o modelo erra o nome no sandbox."""
+    names = sorted(registry.keys())
+    query_tokens = {tok for tok in name.lower().split("_") if len(tok) >= 3}
+    scored: list[tuple[int, str]] = []
+    for cand in names:
+        cand_tokens = {tok for tok in cand.lower().split("_") if len(tok) >= 3}
+        overlap = len(query_tokens & cand_tokens)
+        if overlap:
+            scored.append((overlap, cand))
+    scored.sort(key=lambda pair: (-pair[0], pair[1]))
+    suggestions = [cand for _, cand in scored[:3]]
+    for match in difflib.get_close_matches(name, names, n=3, cutoff=0.35):
+        if match not in suggestions:
+            suggestions.append(match)
+        if len(suggestions) >= 3:
+            break
+    if suggestions:
+        return ValueError(
+            f"Ferramenta não registrada: '{name}'. "
+            f"Use search_tools() ou tente uma das próximas: {', '.join(suggestions)}"
+        )
+    return ValueError(f"Ferramenta não registrada: '{name}'. Use search_tools() para descobrir nomes válidos.")
+
+
 def _default_tool_executor(name: str, args: dict[str, Any]) -> Any:
     fn = AVAILABLE_TOOLS.get(name)
     if fn is None:
-        raise ValueError(f"Ferramenta não registrada: {name}")
+        raise _unknown_tool_error(name, AVAILABLE_TOOLS)
     raw = fn(**args)
     if isinstance(raw, str):
         with contextlib.suppress(json.JSONDecodeError):
@@ -234,7 +260,7 @@ def make_async_safe_executor(
     def _exec(name: str, args: dict[str, Any]) -> Any:
         fn = registry.get(name)
         if fn is None:
-            raise ValueError(f"Ferramenta não registrada: {name}")
+            raise _unknown_tool_error(name, registry)
         if inspect.iscoroutinefunction(fn):
             fut = asyncio.run_coroutine_threadsafe(fn(**args), loop)
             raw = fut.result(timeout=timeout_s)
