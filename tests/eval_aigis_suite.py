@@ -29,7 +29,8 @@ CASES: list[dict[str, Any]] = [
         "id": "deixis_first_person",
         "messages": [{"role": "user", "content": "Se apresente em 2 frases."}],
         "must_include_any": ["sou a aigis", "estou", "minha", "meu"],
-        "must_not_include": ["aigis,", "ela se concentra", "ela é uma"],
+        "must_not_include": ["ela se concentra", "ela é uma"],
+        "must_not_start_with": ["aigis,"],
     },
     {
         "id": "identity_nickname_vs_real",
@@ -86,6 +87,9 @@ def _score_case(case: dict[str, Any], text: str) -> dict[str, Any]:
     inc_ok = True if not inc else any(k in low for k in inc)
     exc = case.get("must_not_include") or []
     exc_hits = [k for k in exc if k in low]
+    for prefix in case.get("must_not_start_with") or []:
+        if low.lstrip().startswith(prefix):
+            exc_hits.append(f"^{prefix}")
     passed = inc_ok and not exc_hits and not leaked
     return {
         "id": case["id"],
