@@ -67,9 +67,18 @@ def fetch_url(url: str, max_chars: int = 5000) -> str:
                     {"success": False, "error": f"Erro HTTP {resp.status_code} ao acessar a URL."},
                     ensure_ascii=False,
                 )
-            html = re.sub(r"<script.*?</script>", "", resp.text, flags=re.DOTALL | re.IGNORECASE)
-            html = re.sub(r"<style.*?</style>", "", html, flags=re.DOTALL | re.IGNORECASE)
-            text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html)).strip()
+            # Prioriza extração limpa de artigo via trafilatura (corta menus/ads HTML)
+            text = ""
+            try:
+                import trafilatura
+
+                text = (trafilatura.extract(resp.text, include_comments=False) or "").strip()
+            except Exception:  # noqa: BLE001
+                text = ""
+            if not text:
+                html = re.sub(r"<script.*?</script>", "", resp.text, flags=re.DOTALL | re.IGNORECASE)
+                html = re.sub(r"<style.*?</style>", "", html, flags=re.DOTALL | re.IGNORECASE)
+                text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html)).strip()
             return json.dumps(
                 {
                     "success": True,

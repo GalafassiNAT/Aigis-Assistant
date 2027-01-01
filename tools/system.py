@@ -40,6 +40,14 @@ from tools.job_templates import (
     DRAFT_JOB_APPLICATION_TEMPLATE_SCHEMA,
     draft_job_application_template,
 )
+from tools.media_reader import (
+    READ_EPUB_SCHEMA,
+    READ_MANGA_PAGES_SCHEMA,
+    READ_PDF_SCHEMA,
+    read_epub,
+    read_manga_pages,
+    read_pdf,
+)
 from tools.perception_tools import (
     ANALYZE_IMAGE_SCHEMA,
     INSPECT_DIRECTORY_TREE_SCHEMA,
@@ -109,6 +117,9 @@ AVAILABLE_TOOLS = {
     "search_memory": search_memory,
     "read_dream_journal": read_dream_journal,
     "draft_job_application_template": draft_job_application_template,
+    "read_pdf": read_pdf,
+    "read_epub": read_epub,
+    "read_manga_pages": read_manga_pages,
     "update_soul": update_soul,
 }
 
@@ -141,6 +152,9 @@ ALL_TOOL_SCHEMAS = [
     SEARCH_MEMORY_SCHEMA,
     READ_DREAM_JOURNAL_SCHEMA,
     DRAFT_JOB_APPLICATION_TEMPLATE_SCHEMA,
+    READ_PDF_SCHEMA,
+    READ_EPUB_SCHEMA,
+    READ_MANGA_PAGES_SCHEMA,
     UPDATE_SOUL_SCHEMA,
 ]
 
@@ -167,9 +181,12 @@ __all__ = [
     "read_daily_notes_context",
     "read_dream_journal",
     "read_email_body",
+    "read_epub",
     "read_file",
     "read_google_drive_file",
+    "read_manga_pages",
     "read_obsidian_note_with_links",
+    "read_pdf",
     "remember_facts",
     "search_codebase",
     "search_google_drive",
