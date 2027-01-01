@@ -59,10 +59,33 @@ def list_files(path: str = ".") -> str:
         return json.dumps({"success": False, "error": str(e)}, ensure_ascii=False)
 
 
+_SECRET_FILENAMES = frozenset({".env", "credentials.json", "token.json", "id_rsa", "id_ed25519", "id_ecdsa"})
+_SECRET_SUFFIXES = frozenset({".pem", ".key", ".p12", ".pfx"})
+_SECRET_DIR_PARTS = frozenset({".ssh", ".gnupg", ".aws"})
+
+
+def _is_secret_path(path: Path) -> bool:
+    """Impede que credenciais/chaves privadas entrem no contexto do LLM via ferramentas de arquivo."""
+    resolved = path.expanduser().resolve()
+    name = resolved.name.lower()
+    if name == ".env.example":
+        return False
+    if name in _SECRET_FILENAMES or name.startswith(".env."):
+        return True
+    if resolved.suffix.lower() in _SECRET_SUFFIXES:
+        return True
+    return any(part.lower() in _SECRET_DIR_PARTS for part in resolved.parts)
+
+
 def read_file(path: str, max_chars: int = 8000) -> str:
     """Reads the content of a file and returns it as a string with a security limit."""
     try:
         file_path = Path(path)
+        if _is_secret_path(file_path):
+            return json.dumps(
+                {"success": False, "error": f"Acesso bloqueado: '{file_path.name}' é um arquivo sensível."},
+                ensure_ascii=False,
+            )
         if not file_path.exists():
             return json.dumps(
                 {"success": False, "error": f"File '{path}' does not exist."}, ensure_ascii=False
@@ -248,6 +271,8 @@ def create_file(path: str, content: str = "") -> str:
     """Cria um arquivo no disco e verifica sua existência real."""
     try:
         p = Path(path).expanduser().resolve()
+        if _is_secret_path(p):
+            return json.dumps({"success": False, "error": f"Acesso bloqueado para gravar arquivo sensível '{p.name}'."}, ensure_ascii=False)
         blocked_prefixes = ["/etc", "/bin", "/sbin", "/usr", "/lib", "/boot", "/sys", "/dev", "C:\\Windows"]
         if any(str(p).startswith(b) for b in blocked_prefixes):
             return json.dumps({"success": False, "error": f"Acesso negado para criar arquivo em '{p}'."})
@@ -277,6 +302,8 @@ def delete_file(path: str) -> str:
     """Remove um arquivo do disco e verifica sua exclusão real."""
     try:
         p = Path(path).expanduser().resolve()
+        if _is_secret_path(p):
+            return json.dumps({"success": False, "error": f"Acesso bloqueado para gravar arquivo sensível '{p.name}'."}, ensure_ascii=False)
         blocked_prefixes = ["/etc", "/bin", "/sbin", "/usr", "/lib", "/boot", "/sys", "/dev", "C:\\Windows"]
         if any(str(p).startswith(b) for b in blocked_prefixes):
             return json.dumps({"success": False, "error": f"Acesso negado para remover '{p}'."})
