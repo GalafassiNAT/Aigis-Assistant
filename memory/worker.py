@@ -235,6 +235,20 @@ async def process_timeline_batch():
 
         if normalized:
             subj, pred, obj = normalized
+            from memory.risk_policy import classify_fact_risk, queue_pending_fact
+
+            if classify_fact_risk(subj, pred, obj, is_correction=is_corr) == "high":
+                queue_pending_fact(
+                    user_id=target_user_id,
+                    subject=subj,
+                    predicate=pred,
+                    obj=obj,
+                    is_correction=is_corr,
+                )
+                logger.info(
+                    f"🔒 [Fato retido p/ revisão humana]: {subj} -> {pred} -> {obj}"
+                )
+                continue
             if is_corr:
                 with storage._get_connection() as conn, conn.cursor() as cur:
                     cur.execute(
