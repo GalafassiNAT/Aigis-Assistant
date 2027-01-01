@@ -35,6 +35,10 @@ from tools.google_workspace import (
     read_google_drive_file,
     search_google_drive,
 )
+from tools.job_templates import (
+    DRAFT_JOB_APPLICATION_TEMPLATE_SCHEMA,
+    draft_job_application_template,
+)
 from tools.perception_tools import (
     ANALYZE_IMAGE_SCHEMA,
     INSPECT_DIRECTORY_TREE_SCHEMA,
@@ -103,6 +107,7 @@ AVAILABLE_TOOLS = {
     "get_workspace_snapshot": get_workspace_snapshot,
     "search_memory": search_memory,
     "read_dream_journal": read_dream_journal,
+    "draft_job_application_template": draft_job_application_template,
 }
 
 ALL_TOOL_SCHEMAS = [
@@ -133,6 +138,7 @@ ALL_TOOL_SCHEMAS = [
     GET_WORKSPACE_SNAPSHOT_SCHEMA,
     SEARCH_MEMORY_SCHEMA,
     READ_DREAM_JOURNAL_SCHEMA,
+    DRAFT_JOB_APPLICATION_TEMPLATE_SCHEMA,
 ]
 
 __all__ = [
@@ -144,6 +150,7 @@ __all__ = [
     "create_file",
     "delete_calendar_event",
     "delete_file",
+    "draft_job_application_template",
     "execute_command",
     "fetch_url",
     "get_activity_report",
