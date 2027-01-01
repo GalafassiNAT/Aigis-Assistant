@@ -67,12 +67,36 @@ def get_user_context(author: discord.User | discord.Member) -> UserContext:
     )
 
 
+def _hydrate_owner_context(cm: ContextManager, limit: int = 8) -> int:
+    """Re-hidrata os últimos turnos do dono a partir de `shared_timeline` (continuidade pós-restart)."""
+    if not cm.user.is_owner:
+        return 0
+    try:
+        events = SharedSession.get_instance()._sync_get_recent_events(limit=limit)
+    except Exception:  # noqa: BLE001
+        return 0
+    added = 0
+    for ev in events:
+        content = str(ev.get("content") or "").strip()
+        if not content:
+            continue
+        author = str(ev.get("author") or "").lower()
+        role = "assistant" if author in ("aigis", "assistant") else "user"
+        cm.add_message(role, content[:1200])
+        added += 1
+    return added
+
+
 def get_or_create_context(channel_id: int, author: discord.User | discord.Member) -> ContextManager:
     """Recupera ou instancia ContextManager por canal."""
     if channel_id not in sessions:
         user_ctx = get_user_context(author)
         cm = ContextManager(max_chars=25000, user=user_ctx)
         cm.set_system_prompt(load_system_prompt())
+        if user_ctx.is_owner:
+            restored = _hydrate_owner_context(cm, limit=8)
+            if restored:
+                logger.info(f"[DiscordBot] Re-hidratados {restored} turnos do shared_timeline (canal {channel_id}).")
         sessions[channel_id] = cm
     else:
         sessions[channel_id].user = get_user_context(author)
