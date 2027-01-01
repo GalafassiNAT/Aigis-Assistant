@@ -23,7 +23,7 @@ def test_system_prompt_documents_code_mode_and_feminine_persona() -> None:
     assert "call_tool" in prompt
     assert "feminino" in prompt.lower()
     assert "Limites reais" in prompt
-    assert len(prompt) < 6000
+    assert len(prompt) < 7500  # system.md (~4.8k) + SOUL.md (<= 1.6k) + contexto inicial
 
 
 def test_extract_discord_embeds_block() -> None:
