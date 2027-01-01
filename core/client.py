@@ -21,6 +21,7 @@ from dotenv import load_dotenv
 from loguru import logger
 from openai import APIConnectionError, AsyncOpenAI, BadRequestError
 
+from core.capabilities import allowed_tools_for_user, is_tool_allowed
 from core.code_mode import (
     CODE_MODE_TOOL_SCHEMAS,
     make_async_safe_executor,
@@ -200,11 +201,8 @@ async def _maybe_save_kv(router: ModelRouter, route: RouteDecision, prefix: str)
 
 
 async def _execute_tool_call(
-    func_name: str,
-    func_args: dict[str, Any],
-    code_mode_on: bool,
-    running_loop: asyncio.AbstractEventLoop,
-    on_tool_start: Any,
+    func_name: str, func_args: dict[str, Any], code_mode_on: bool,
+    running_loop: asyncio.AbstractEventLoop, on_tool_start: Any, user_id: str | None = None,
 ) -> str:
     if on_tool_start is not None:
         try:
@@ -224,9 +222,12 @@ async def _execute_tool_call(
         if code_mode_on and func_name == "run_sandbox":
             sb_exec = make_async_safe_executor(running_loop, AVAILABLE_TOOLS)
             sb_res = await asyncio.to_thread(
-                run_sandbox, str(func_args.get("code") or ""), tool_executor=sb_exec
+                run_sandbox, str(func_args.get("code") or ""),
+                tool_executor=sb_exec, allowed_tools=allowed_tools_for_user(user_id),
             )
             return json.dumps(sb_res, ensure_ascii=False)
+        if not is_tool_allowed(func_name, user_id):
+            return json.dumps({"success": False, "error": f"Permissão negada para '{func_name}'."}, ensure_ascii=False)
         funcao = AVAILABLE_TOOLS[func_name]
         if inspect.iscoroutinefunction(funcao):
             return str(await funcao(**func_args))
@@ -409,7 +410,7 @@ async def chat(
             return
 
         args_dict = func_args if isinstance(func_args, dict) else {}
-        resultado = await _execute_tool_call(func_name, args_dict, code_mode_on, running_loop, on_tool_start)
+        resultado = await _execute_tool_call(func_name, args_dict, code_mode_on, running_loop, on_tool_start, user_id)
 
         call_msg = {
             "role": "assistant",
