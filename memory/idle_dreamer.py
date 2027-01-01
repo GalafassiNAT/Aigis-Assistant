@@ -593,9 +593,12 @@ class IdleDreamer:
             ):
                 return None
 
+        from memory.feedback_store import append_dpo_candidates, read_recent_reaction_feedback
+
         dpo_samples = self._read_recent_dpo_feedback(limit=4)
+        neg_reactions = read_recent_reaction_feedback(label="negative", limit=4)
         events = recent_events or []
-        if not dpo_samples and not events:
+        if not dpo_samples and not neg_reactions and not events:
             logger.debug("[IdleDreamer] Sem feedbacks/eventos novos suficientes para sonho.")
             return None
 
@@ -606,22 +609,33 @@ class IdleDreamer:
         route = self.router.get_local_route(task_type="dream")
         prompt = (
             "Você está em modo de sonho cognitivo e auto-avaliação diária (Aigis). "
-            "Analise os feedbacks/correções e eventos recentes abaixo, correlacione suas ações com os "
-            "resultados e gere lições curtas e objetivas para melhorar sem alterar fatos objetivos.\n"
+            "Analise os feedbacks/correções, reações negativas (👎) e eventos recentes abaixo, "
+            "correlacione suas respostas com os resultados e proponha melhorias SEM auto-aprovar fatos novos.\n"
             "Responda ESTRITAMENTE em JSON válido com as chaves:\n"
-            '{"self_evaluation": "...", "lessons_learned": ["..."], "proactive_question": "..."}\n\n'
-            f"Feedbacks recentes (DPO): {json.dumps(dpo_samples, ensure_ascii=False)[:1800]}\n"
-            f"Eventos recentes: {json.dumps(events[:10], ensure_ascii=False)[:1200]}"
+            '{"self_evaluation": "...", "lessons_learned": ["..."], '
+            '"proposed_candidates": [{"prompt": "...", "rejected": "...", '
+            '"proposed_chosen": "...", "question_to_user": "..."}], '
+            '"proactive_question": "..."}\n\n'
+            f"Feedbacks recentes (DPO): {json.dumps(dpo_samples, ensure_ascii=False)[:1400]}\n"
+            f"Reações negativas (👎): {json.dumps(neg_reactions, ensure_ascii=False)[:1400]}\n"
+            f"Eventos recentes: {json.dumps(events[:10], ensure_ascii=False)[:1000]}"
         )
 
         resp = await route.client.chat.completions.create(
             model=route.model,
             messages=[{"role": "user", "content": prompt}],
             temperature=0.3,
-            max_tokens=550,
+            max_tokens=700,
         )
         raw_content = resp.choices[0].message.content or ""
         parsed = _extract_json_block(raw_content)
+
+        candidates = parsed.get("proposed_candidates") or []
+        saved_candidates = (
+            append_dpo_candidates(candidates, model=route.model)
+            if isinstance(candidates, list)
+            else 0
+        )
 
         entry = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -630,13 +644,21 @@ class IdleDreamer:
             "validated": False,
             "model": route.model,
             "dpo_count": len(dpo_samples),
+            "neg_reactions_count": len(neg_reactions),
+            "saved_candidates": saved_candidates,
             "result": parsed,
         }
         self._append_journal_entry(entry)
 
         question = str(parsed.get("proactive_question") or "").strip()
+        if not question and isinstance(candidates, list) and candidates:
+            first_q = str((candidates[0] or {}).get("question_to_user") or "").strip()
+            question = first_q
         if question:
             await self._maybe_publish_curiosity_question(question, "dream_self_eval", [])
 
-        logger.info(f"[IdleDreamer] Ciclo sonho/auto-avaliação concluído ({route.model}).")
+        logger.info(
+            f"[IdleDreamer] Ciclo sonho/auto-avaliação concluído "
+            f"({route.model}, candidatos={saved_candidates})."
+        )
         return entry

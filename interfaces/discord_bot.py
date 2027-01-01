@@ -46,7 +46,9 @@ storage = MemoryStorage()
 intents = discord.Intents.default()
 intents.message_content = True
 intents.guilds = True
+intents.reactions = True
 client = discord.Client(intents=intents)
+_bot_msg_turn_map: dict[int, dict[str, str]] = {}
 hub = DiscordHub(client)
 proactive_hub = ProactiveLifeHub()
 bus = EventBus.get_instance()
@@ -459,6 +461,7 @@ async def on_message(message: discord.Message):
         footer = f"\n\n-# 🛠️ {', '.join(tool_names)}" if tool_names else ""
         display_text = resposta_completa + footer
 
+        target_msg = sent_message
         if sent_message:
             if len(display_text) <= 2000:
                 await sent_message.edit(content=display_text)
@@ -471,12 +474,46 @@ async def on_message(message: discord.Message):
                     await message.channel.send(chunk)
         else:
             if len(display_text) <= 2000:
-                await message.reply(display_text)
+                target_msg = await message.reply(display_text)
             else:
                 for chunk in [
                     display_text[i : i + 1950] for i in range(0, len(display_text), 1950)
                 ]:
-                    await message.channel.send(chunk)
+                    target_msg = await message.channel.send(chunk)
+
+        if target_msg is not None and resposta_completa.strip():
+            if len(_bot_msg_turn_map) >= 200:
+                _bot_msg_turn_map.pop(next(iter(_bot_msg_turn_map)))
+            _bot_msg_turn_map[target_msg.id] = {
+                "prompt": message.content or "",
+                "response": resposta_completa,
+                "channel": getattr(message.channel, "name", "") or "",
+            }
+
+
+@client.event
+async def on_raw_reaction_add(payload: discord.RawReactionActionEvent):
+    """Coleta feedback humano rápido (`👍`/`👎`) do dono em `data/training/real_feedback.jsonl`."""
+    if client.user and payload.user_id == client.user.id:
+        return
+    if DISCORD_OWNER_ID and str(payload.user_id) != DISCORD_OWNER_ID.strip():
+        return
+    emoji = str(payload.emoji)
+    label = "positive" if emoji == "👍" else ("negative" if emoji == "👎" else "")
+    if not label:
+        return
+    turn = _bot_msg_turn_map.get(payload.message_id)
+    if not turn:
+        return
+    from memory.feedback_store import record_reaction_feedback
+
+    record_reaction_feedback(
+        label=label,
+        prompt=turn["prompt"],
+        response=turn["response"],
+        message_id=payload.message_id,
+        channel=turn["channel"],
+    )
 
 
 def run_bot():
