@@ -294,14 +294,19 @@ class IdleDreamer:
             if len(raw_text) < 40:
                 seen[rel] = md_path.stat().st_mtime
                 continue
+            mtime_ts = md_path.stat().st_mtime
+            mtime_dt = datetime.fromtimestamp(mtime_ts, tz=timezone.utc)  # noqa: UP017
+            age_days = max(0, (datetime.now(timezone.utc) - mtime_dt).days)  # noqa: UP017
             selected.append(
                 {
                     "relative_path": rel,
                     "status": "unread" if priority == 0 else "updated",
+                    "last_modified": mtime_dt.strftime("%Y-%m-%d"),
+                    "age_days": age_days,
                     "snippet": raw_text[:max_chars_per_note],
                 }
             )
-            seen[rel] = md_path.stat().st_mtime
+            seen[rel] = mtime_ts
 
         if selected:
             self._save_curiosity_state(seen)
@@ -526,14 +531,19 @@ class IdleDreamer:
             return None
 
         route = self.router.get_local_route(task_type="curiosity")
+        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")  # noqa: UP017
         notes_block = "\n\n".join(
-            f"### Nota ({n['status']}): {n['relative_path']}\n{n['snippet']}" for n in notes
+            f"### Nota ({n['status']} | última modificação: {n.get('last_modified', 'desconhecida')}, "
+            f"{n.get('age_days', '?')} dias atrás): {n['relative_path']}\n{n['snippet']}"
+            for n in notes
         )
         prompt = (
-            "Você está em modo de curiosidade e organização mental em ociosidade (Aigis). "
-            "Você acabou de descobrir notas novas/atualizadas do usuário no Obsidian.\n"
-            "Objetivo: aprender mais sobre o usuário, encontrar conexões interessantes e, "
-            "SE houver algo genuinamente legal para perguntar ou discutir depois, formular 1 pergunta "
+            f"Hoje é {today_str}. Você está em modo de curiosidade e organização mental em ociosidade (Aigis). "
+            "Notas marcadas como `unread` apenas nunca foram lidas por você — elas podem ser antigas.\n"
+            "Respeite a data de última modificação de cada arquivo: NÃO trate notas antigas como se o "
+            "usuário estivesse trabalhando nelas agora.\n"
+            "Objetivo: aprender mais sobre a trajetória do usuário, encontrar conexões interessantes e, "
+            "SE houver algo genuinamente legal para perguntar (situado corretamente no tempo), formular 1 pergunta "
             "curta e natural (sem inventar fatos).\n"
             "Responda ESTRITAMENTE em JSON válido com as chaves:\n"
             '{"summary": "...", "connections": ["..."], "user_insights": ["..."], "proactive_question": "..."}\n\n'
