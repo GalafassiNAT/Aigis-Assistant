@@ -285,6 +285,17 @@ def run_sandbox(
 ) -> dict[str, Any]:
     """Executa código Python em sandbox `bubblewrap` mediando chamadas via RPC em pipes."""
     t0 = time.perf_counter()
+    if not (code or "").strip():
+        return {
+            "success": False,
+            "error": (
+                "Parâmetro 'code' veio vazio (JSON de argumentos inválido ou truncado). "
+                "Reenvie com um script Python válido e mais curto ou divida a escrita em partes."
+            ),
+            "output": "",
+            "tool_calls_made": 0,
+            "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
+        }
     bwrap = bwrap_bin or shutil.which("bwrap") or DEFAULT_BWRAP_BIN
     if not os.path.exists(bwrap):
         return {

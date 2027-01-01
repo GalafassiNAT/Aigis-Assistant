@@ -141,7 +141,7 @@ async def _create_completion_with_failover(
         "model": route.model,
         "messages": _prepare_outbound_messages(payload_messages, route.is_fallback),
         "temperature": 0.2,
-        "max_tokens": 1000,
+        "max_tokens": 2048,
         "stream": stream,
     }
     if tools is not None:
@@ -433,6 +433,8 @@ async def chat(
         payload_messages.append(call_msg)
         payload_messages.append(tool_msg)
         executed_tools_in_turn += 1
+        if code_mode_on and streaming_text:
+            yield "\n\n"
         if executed_tools_collector is not None:
             executed_tools_collector.append({"tool_call": call_msg["tool_calls"][0], "result": tool_msg})
 
