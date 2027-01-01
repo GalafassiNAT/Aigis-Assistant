@@ -61,6 +61,9 @@ def _compose_system_prompt(seed_path: Path | None = None) -> str:
     from memory.seed_loader import get_owner_identity, load_user_seed
 
     base = Path("prompts/system.md").read_text(encoding="utf-8")
+    from core.soul import load_soul_text
+
+    soul_text = load_soul_text()
     identity = get_owner_identity(seed_path=seed_path)
     seed = load_user_seed(seed_path=seed_path)
 
@@ -91,7 +94,8 @@ def _compose_system_prompt(seed_path: Path | None = None) -> str:
             "aprenda preferências, projetos e rotinas organicamente pela conversa e conectores."
         )
 
-    return base.rstrip() + "\n\n# Contexto Local Inicial (Estático no Boot)\n" + "\n".join(lines) + "\n"
+    soul_block = f"\n\n{soul_text}\n" if soul_text else ""
+    return base.rstrip() + soul_block + "\n\n# Contexto Local Inicial (Estático no Boot)\n" + "\n".join(lines) + "\n"
 
 
 def load_system_prompt(force_reload: bool = False, seed_path: Path | None = None) -> str:

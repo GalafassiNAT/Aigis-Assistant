@@ -9,6 +9,7 @@ Delega implementações para módulos focados:
 
 from __future__ import annotations
 
+from core.soul import UPDATE_SOUL_SCHEMA, update_soul
 from tools.filesystem import (
     CREATE_FILE_SCHEMA,
     DELETE_FILE_SCHEMA,
@@ -108,6 +109,7 @@ AVAILABLE_TOOLS = {
     "search_memory": search_memory,
     "read_dream_journal": read_dream_journal,
     "draft_job_application_template": draft_job_application_template,
+    "update_soul": update_soul,
 }
 
 ALL_TOOL_SCHEMAS = [
@@ -139,6 +141,7 @@ ALL_TOOL_SCHEMAS = [
     SEARCH_MEMORY_SCHEMA,
     READ_DREAM_JOURNAL_SCHEMA,
     DRAFT_JOB_APPLICATION_TEMPLATE_SCHEMA,
+    UPDATE_SOUL_SCHEMA,
 ]
 
 __all__ = [
@@ -172,6 +175,7 @@ __all__ = [
     "search_google_drive",
     "search_memory",
     "search_obsidian_graph",
+    "update_soul",
     "web_search",
     "write_aigis_brain_note",
 ]
