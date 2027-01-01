@@ -393,6 +393,7 @@ async def on_message(message: discord.Message):
         resposta_tokens = []
         sent_message = None
         last_edit_time = 0.0
+        chunk_offset = 0
         tools_executed = []
 
         try:
@@ -405,12 +406,21 @@ async def on_message(message: discord.Message):
                 agora = asyncio.get_event_loop().time()
 
                 current_text = "".join(resposta_tokens)
-                if not sent_message and current_text.strip():
-                    sent_message = await message.reply(current_text + " ▌")
+                visible = current_text[chunk_offset:]
+                if not sent_message and visible.strip():
+                    initial = visible[:1900]
+                    sent_message = await message.reply(initial + " ▌")
+                    last_edit_time = agora
+                elif sent_message and len(visible) > 1900:
+                    # Fecha a mensagem atual e abre um novo bloco em tempo real (evita 400 silencioso > 2000 chars)
+                    await sent_message.edit(content=visible[:1900])
+                    chunk_offset += 1900
+                    tail = current_text[chunk_offset:]
+                    sent_message = await message.channel.send((tail[:1900] or "...") + " ▌")
                     last_edit_time = agora
                 elif sent_message and (agora - last_edit_time) > 1.2:
                     try:
-                        await sent_message.edit(content=current_text + " ▌")
+                        await sent_message.edit(content=visible + " ▌")
                         last_edit_time = agora
                     except Exception:
                         pass
@@ -462,22 +472,23 @@ async def on_message(message: discord.Message):
         display_text = resposta_completa + footer
 
         target_msg = sent_message
+        remaining_text = display_text[chunk_offset:] if sent_message else display_text
         if sent_message:
-            if len(display_text) <= 2000:
-                await sent_message.edit(content=display_text)
+            if len(remaining_text) <= 2000:
+                await sent_message.edit(content=remaining_text or display_text[-1900:])
             else:
-                await sent_message.edit(content=display_text[:1950])
+                await sent_message.edit(content=remaining_text[:1950])
                 for chunk in [
-                    display_text[i : i + 1950]
-                    for i in range(1950, len(display_text), 1950)
+                    remaining_text[i : i + 1950]
+                    for i in range(1950, len(remaining_text), 1950)
                 ]:
-                    await message.channel.send(chunk)
+                    target_msg = await message.channel.send(chunk)
         else:
-            if len(display_text) <= 2000:
-                target_msg = await message.reply(display_text)
+            if len(remaining_text) <= 2000:
+                target_msg = await message.reply(remaining_text)
             else:
                 for chunk in [
-                    display_text[i : i + 1950] for i in range(0, len(display_text), 1950)
+                    remaining_text[i : i + 1950] for i in range(0, len(remaining_text), 1950)
                 ]:
                     target_msg = await message.channel.send(chunk)
 
