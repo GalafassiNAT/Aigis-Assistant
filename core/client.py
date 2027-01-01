@@ -101,10 +101,9 @@ def _pop_oldest_history_entry(msgs: list[dict]) -> bool:
 
 
 def _trim_messages_for_budget(msgs: list[dict], max_chars: int) -> int:
-    removed_count = 0
-    while _estimate_chars(msgs) > max_chars and _pop_oldest_history_entry(msgs):
-        removed_count += 1
-    return removed_count
+    from core.compaction import compact_messages_for_budget
+
+    return compact_messages_for_budget(msgs, max_chars)
 
 
 def _is_context_overflow_error(err: Exception) -> bool:
