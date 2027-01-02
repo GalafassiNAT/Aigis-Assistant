@@ -439,7 +439,7 @@ async def chat(
             executed_tools_collector.append({"tool_call": call_msg["tool_calls"][0], "result": tool_msg})
 
     payload_messages.append(
-        {"role": "user", "content": "Resuma agora em texto final o que obteve, sem chamar mais ferramentas."}
+        {"role": "user", "content": "Responda agora ao pedido original em texto final com base no que já obteve, sem chamar mais ferramentas."}
     )
     stream, route = await _create_completion_with_failover(router, route, payload_messages, None, True)
     if badge := _maybe_badge(route):
