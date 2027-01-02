@@ -54,6 +54,14 @@ from tools.media_reader import (
     read_manga_pages,
     read_pdf,
 )
+from tools.office_reader import (
+    READ_DOCX_SCHEMA,
+    READ_PPTX_SCHEMA,
+    READ_XLSX_SCHEMA,
+    read_docx,
+    read_pptx,
+    read_xlsx,
+)
 from tools.perception_tools import (
     ANALYZE_IMAGE_SCHEMA,
     INSPECT_DIRECTORY_TREE_SCHEMA,
@@ -128,6 +136,9 @@ AVAILABLE_TOOLS = {
     "read_manga_pages": read_manga_pages,
     "transcribe_audio": transcribe_audio,
     "read_video": read_video,
+    "read_docx": read_docx,
+    "read_xlsx": read_xlsx,
+    "read_pptx": read_pptx,
     "update_soul": update_soul,
 }
 
@@ -165,6 +176,9 @@ ALL_TOOL_SCHEMAS = [
     READ_MANGA_PAGES_SCHEMA,
     TRANSCRIBE_AUDIO_SCHEMA,
     READ_VIDEO_SCHEMA,
+    READ_DOCX_SCHEMA,
+    READ_XLSX_SCHEMA,
+    READ_PPTX_SCHEMA,
     UPDATE_SOUL_SCHEMA,
 ]
 
@@ -189,6 +203,7 @@ __all__ = [
     "list_files",
     "manage_task_ledger",
     "read_daily_notes_context",
+    "read_docx",
     "read_dream_journal",
     "read_email_body",
     "read_epub",
@@ -197,7 +212,9 @@ __all__ = [
     "read_manga_pages",
     "read_obsidian_note_with_links",
     "read_pdf",
+    "read_pptx",
     "read_video",
+    "read_xlsx",
     "remember_facts",
     "search_codebase",
     "search_google_drive",
