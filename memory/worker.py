@@ -235,7 +235,15 @@ async def process_timeline_batch():
 
         if normalized:
             subj, pred, obj = normalized
+            from core.secret_guard import redact_secrets
             from memory.risk_policy import classify_fact_risk, queue_pending_fact
+
+            obj = redact_secrets(obj)
+            if "[REDACTED_SECRET]" in obj:
+                logger.warning(
+                    f"🔒 [Segredo bloqueado no CognitiveWorker]: {subj} -> {pred}"
+                )
+                continue
 
             if classify_fact_risk(subj, pred, obj, is_correction=is_corr) == "high":
                 queue_pending_fact(

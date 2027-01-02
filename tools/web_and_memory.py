@@ -121,12 +121,20 @@ def remember_facts(facts: list[dict] | dict | None = None, **kwargs) -> str:
                 {"success": False, "error": "Nenhum fato válido fornecido."}, ensure_ascii=False
             )
 
+        from core.secret_guard import redact_secrets
+
         gravados = []
+        bloqueados = 0
         for f in lista_fatos:
             subj = str(f.get("subject", "")).strip()
             pred = str(f.get("predicate", "")).strip()
-            obj = str(f.get("object", "")).strip()
+            obj = redact_secrets(str(f.get("object", "")).strip())
             if not subj or not pred:
+                continue
+            if "[REDACTED_SECRET]" in obj or pred.lower().replace(" ", "_") in {
+                "senha", "token", "credencial", "api_key", "secret", "password"
+            }:
+                bloqueados += 1
                 continue
 
             storage._sync_add_triplet(subj, pred, obj, user_id=user.user_id)

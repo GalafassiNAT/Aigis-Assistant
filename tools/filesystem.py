@@ -11,6 +11,13 @@ import sys
 import uuid
 from pathlib import Path
 
+from core.secret_guard import (
+    is_secret_command,
+    is_secret_path,
+    redact_secrets,
+    sanitized_subprocess_env,
+)
+
 _GLOBAL_PS_SESSION = None
 
 
@@ -59,22 +66,9 @@ def list_files(path: str = ".") -> str:
         return json.dumps({"success": False, "error": str(e)}, ensure_ascii=False)
 
 
-_SECRET_FILENAMES = frozenset({".env", "credentials.json", "token.json", "id_rsa", "id_ed25519", "id_ecdsa"})
-_SECRET_SUFFIXES = frozenset({".pem", ".key", ".p12", ".pfx"})
-_SECRET_DIR_PARTS = frozenset({".ssh", ".gnupg", ".aws"})
-
-
 def _is_secret_path(path: Path) -> bool:
-    """Impede que credenciais/chaves privadas entrem no contexto do LLM via ferramentas de arquivo."""
-    resolved = path.expanduser().resolve()
-    name = resolved.name.lower()
-    if name == ".env.example":
-        return False
-    if name in _SECRET_FILENAMES or name.startswith(".env."):
-        return True
-    if resolved.suffix.lower() in _SECRET_SUFFIXES:
-        return True
-    return any(part.lower() in _SECRET_DIR_PARTS for part in resolved.parts)
+    """Mantido como alias local para compatibilidade com testes."""
+    return is_secret_path(path)
 
 
 def read_file(path: str, max_chars: int = 8000) -> str:
@@ -133,6 +127,15 @@ def execute_command(command: str, timeout_seconds: int = 15) -> str:
                 ensure_ascii=False,
             )
 
+    if is_secret_command(command):
+        return json.dumps(
+            {
+                "success": False,
+                "error": "Comando bloqueado: acesso direto a arquivos de credenciais/chaves não é permitido.",
+            },
+            ensure_ascii=False,
+        )
+
     if sys.platform != "win32":
         try:
             res = subprocess.run(
@@ -142,9 +145,10 @@ def execute_command(command: str, timeout_seconds: int = 15) -> str:
                 timeout=timeout_seconds,
                 encoding="utf-8",
                 errors="replace",
+                env=sanitized_subprocess_env(),
             )
-            stdout = res.stdout.strip()
-            stderr = res.stderr.strip()
+            stdout = redact_secrets(res.stdout.strip())
+            stderr = redact_secrets(res.stderr.strip())
             max_output = 1200
             truncated = len(stdout) > max_output
             if truncated:
