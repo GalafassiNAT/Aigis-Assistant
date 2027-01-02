@@ -60,13 +60,16 @@ class SharedSession:
 
     def _sync_add_event(self, source: str, author: str, content: str, metadata: dict[str, Any]):
         try:
+            from core.secret_guard import redact_secrets
+
+            safe_content = redact_secrets(content)
             with self.storage._get_connection() as conn, conn.cursor() as cur:
                 cur.execute(
                     """
                     INSERT INTO shared_timeline (source, author, content, metadata)
                     VALUES (%s, %s, %s, %s);
                     """,
-                    (source, author, content, json.dumps(metadata)),
+                    (source, author, safe_content, json.dumps(metadata)),
                 )
                 conn.commit()
         except Exception as e:
