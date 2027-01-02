@@ -376,11 +376,51 @@ class ProactiveLifeHub:
             em_lines = [f"- ✉️ De: {em['sender']} | Assunto: {em['subject']}" for em in g_emails]
             briefing["summary_text"] += "\n\nEmails Recentes Não Lidos:\n" + "\n".join(em_lines)
 
+        # Agrega tarefas ativas do task_ledger (estado persistente)
+        active_tasks: list[dict[str, Any]] = []
+        try:
+            from memory.storage import MemoryStorage
+
+            st = MemoryStorage()
+            with st._get_connection() as conn, conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, title, status FROM task_ledger
+                    WHERE user_id = 'local:owner' AND status != 'done'
+                    ORDER BY updated_at DESC LIMIT 5;
+                    """
+                )
+                active_tasks = [{"id": r[0], "title": r[1], "status": r[2]} for r in cur.fetchall()]
+            if active_tasks:
+                tl_lines = [f"- 🗂️ [#{t['id']}] {t['title']} ({t['status']})" for t in active_tasks]
+                briefing["summary_text"] += "\n\nTarefas Ativas (Ledger):\n" + "\n".join(tl_lines)
+        except Exception:  # noqa: BLE001
+            pass
+
+        # Agrega digest diário de fatos de alto risco retidos para revisão humana
+        pending_facts: list[dict[str, Any]] = []
+        try:
+            from memory.risk_policy import read_pending_facts
+
+            pending_facts = read_pending_facts(limit=10)
+            if pending_facts:
+                pf_lines = [
+                    f"- 🔒 {p['subject']} → {p['predicate']} → {p['object']}"
+                    for p in pending_facts
+                ]
+                briefing["summary_text"] += (
+                    "\n\nFatos Pendentes de Revisão Humana:\n" + "\n".join(pf_lines)
+                )
+        except Exception:  # noqa: BLE001
+            pass
+
         payload = {
             "type": "daily_briefing",
             "summary": briefing["summary_text"],
-            "total_pending": briefing["total_pending"],
+            "total_pending": briefing["total_pending"] + len(active_tasks),
             "emails": g_emails,
+            "active_tasks": active_tasks,
+            "pending_facts_count": len(pending_facts),
             "timestamp": datetime.now().isoformat(),
         }
         await self.bus.publish(CH_PROACTIVE_ALERTS, payload)

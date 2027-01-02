@@ -453,11 +453,27 @@ async def on_message(message: discord.Message):
             return
 
         resposta_completa = "".join(resposta_tokens).strip()
+        reaction_emojis = re.findall(r"\[\[REACT:([^\]]{1,12})\]\]", resposta_completa)
+        resposta_completa = re.sub(r"\[\[REACT:[^\]]{1,12}\]\]", "", resposta_completa).strip()
+        for em in dict.fromkeys(e.strip() for e in reaction_emojis if e.strip()):
+            try:
+                await message.add_reaction(em)
+            except Exception:  # noqa: BLE001
+                pass
+
         resposta_completa = re.sub(
             r"`(?:create_calendar_event|read_email_body|create_file|delete_file|execute_command|analyze_image|inspect_screen|inspect_machine_state|inspect_directory_tree|search_codebase|manage_task_ledger|get_activity_report)\([^`]*\)`",
             "",
             resposta_completa,
         ).strip()
+        # Se a resposta foi apenas reação espontânea por emoji, evita enviar texto redundante
+        if reaction_emojis and not resposta_completa and not tools_executed:
+            if sent_message:
+                try:
+                    await sent_message.delete()
+                except Exception:  # noqa: BLE001
+                    pass
+            return
         if not resposta_completa:
             resposta_completa = "Não obtive resposta do modelo."
 
