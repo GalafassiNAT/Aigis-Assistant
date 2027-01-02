@@ -10,6 +10,12 @@ Delega implementações para módulos focados:
 from __future__ import annotations
 
 from core.soul import UPDATE_SOUL_SCHEMA, update_soul
+from tools.audio_video_reader import (
+    READ_VIDEO_SCHEMA,
+    TRANSCRIBE_AUDIO_SCHEMA,
+    read_video,
+    transcribe_audio,
+)
 from tools.filesystem import (
     CREATE_FILE_SCHEMA,
     DELETE_FILE_SCHEMA,
@@ -120,6 +126,8 @@ AVAILABLE_TOOLS = {
     "read_pdf": read_pdf,
     "read_epub": read_epub,
     "read_manga_pages": read_manga_pages,
+    "transcribe_audio": transcribe_audio,
+    "read_video": read_video,
     "update_soul": update_soul,
 }
 
@@ -155,6 +163,8 @@ ALL_TOOL_SCHEMAS = [
     READ_PDF_SCHEMA,
     READ_EPUB_SCHEMA,
     READ_MANGA_PAGES_SCHEMA,
+    TRANSCRIBE_AUDIO_SCHEMA,
+    READ_VIDEO_SCHEMA,
     UPDATE_SOUL_SCHEMA,
 ]
 
@@ -187,11 +197,13 @@ __all__ = [
     "read_manga_pages",
     "read_obsidian_note_with_links",
     "read_pdf",
+    "read_video",
     "remember_facts",
     "search_codebase",
     "search_google_drive",
     "search_memory",
     "search_obsidian_graph",
+    "transcribe_audio",
     "update_soul",
     "web_search",
     "write_aigis_brain_note",

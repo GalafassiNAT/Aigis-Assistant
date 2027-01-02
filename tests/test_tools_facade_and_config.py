@@ -25,7 +25,7 @@ def test_tools_facade_exports_all_25_schemas_and_callables():
     schemas = tools_facade.ALL_TOOL_SCHEMAS
     avail = tools_facade.AVAILABLE_TOOLS
 
-    assert len(schemas) == 32
+    assert len(schemas) == 34
     schema_names = [s["function"]["name"] for s in schemas]
     assert len(schema_names) == len(set(schema_names))
 
@@ -35,7 +35,7 @@ def test_tools_facade_exports_all_25_schemas_and_callables():
 
     # Alias legado preservado
     assert avail["remember_fact"] is avail["remember_facts"]
-    assert len(avail) == 33
+    assert len(avail) == 35
 
 
 def test_google_workspace_category_color():
