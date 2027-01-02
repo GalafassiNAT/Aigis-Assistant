@@ -45,6 +45,9 @@ _SECRET_CMD_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?:^|[\s/'\"])(?:credentials|token)\.json(?:$|[\s'\"])"),
     re.compile(r"(?:^|[\s/])(?:\.ssh|\.gnupg|\.aws)(?:/|$|[\s'\"])"),
     re.compile(r"\b(?:id_rsa|id_ed25519|id_ecdsa)\b"),
+    re.compile(r"/proc/(?:\d+|self)/environ\b"),
+    re.compile(r"(?i)\b(?:python3?|node|perl|ruby)\b.*(?:open\(|readFile).*(?:\.env|token\.json|credentials\.json|\.ssh)"),
+    re.compile(r"(?i)\b(?:cp|mv|ln|base64|xxd|hexdump|strings|grep)\b.*(?:\.env\b|token\.json|credentials\.json|\.ssh)"),
 )
 
 

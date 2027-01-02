@@ -22,10 +22,12 @@ def is_owner_principal(user_id: str | None) -> bool:
 
 
 def allowed_tools_for_user(user_id: str | None) -> set[str] | None:
-    """Retorna `None` (acesso total ao dono) ou allowlist mínima para convidados."""
+    """Retorna `None` (acesso total ao dono) ou allowlist + grants ativos assinados pelo dono."""
     if is_owner_principal(user_id):
         return None
-    return set(PUBLIC_GUEST_TOOLS)
+    from core.grants import active_scopes_for_user
+
+    return set(PUBLIC_GUEST_TOOLS) | active_scopes_for_user(user_id or "")
 
 
 def is_tool_allowed(func_name: str, user_id: str | None) -> bool:

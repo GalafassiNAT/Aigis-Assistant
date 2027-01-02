@@ -56,6 +56,37 @@ def test_command_blocks_direct_and_encoded_secret_reads(tmp_path: Path) -> None:
     assert is_secret_command(f"cat {ex}") is False
 
 
+def test_shell_bypass_variants_from_junko_review(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"FAKE_API_KEY={CANARY}\n", encoding="utf-8")
+    link_file = tmp_path / "harmless_link.txt"
+    link_file.symlink_to(env_file)
+
+    # Symlink via read_file é resolvido via Path.resolve() e bloqueado
+    assert CANARY not in read_file(str(link_file))
+    assert json.loads(read_file(str(link_file)))["success"] is False
+
+    hard_blocked_cmds = (
+        f"python3 -c \"print(open('{env_file}').read())\"",
+        f"strings {env_file}",
+        f"xxd {env_file}",
+        f"cp {env_file} {tmp_path}/copy.txt",
+        "cat /proc/self/environ",
+        "cat /proc/1/environ",
+        "cat ./.env",
+        "cat ../project/.env",
+    )
+    for cmd in hard_blocked_cmds:
+        out = json.loads(execute_command(cmd))
+        assert CANARY not in json.dumps(out), f"VAZOU em: {cmd}"
+        assert out["success"] is False, f"NÃO bloqueou: {cmd}"
+
+    # grep -r não menciona '.env' no comando: bloqueado contra vazamento pela camada redact_secrets()
+    grep_out = json.loads(execute_command(f"grep -r FAKE_API_KEY {tmp_path}"))
+    assert CANARY not in json.dumps(grep_out)
+    assert "[REDACTED_SECRET]" in grep_out.get("stdout", "")
+
+
 def test_output_redaction_catches_canary_and_headers(monkeypatch) -> None:
     monkeypatch.setenv("MY_CUSTOM_TOKEN", "abc123456789xyz")
     raw = (

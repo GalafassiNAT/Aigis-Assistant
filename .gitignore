@@ -42,6 +42,9 @@ data/persona_state.json
 data/SOUL.md*
 data/soul_changelog.jsonl
 data/pending_facts.jsonl
+data/daemon.pid
+data/capability_grants.json
+data/grants_audit.jsonl
 data/pronunciation_overrides.json
 data/training/
 output/audio/

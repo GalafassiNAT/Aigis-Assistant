@@ -167,9 +167,13 @@ class AigisCoreDaemon:
         self._stop_event.set()
 
     async def run(self) -> None:
+        from core.daemon_lock import acquire_daemon_lock
+
+        lock_info = acquire_daemon_lock()
         await self.storage.ensure_temporal_tables()
         logger.info(
-            f"[AigisDaemon] Iniciado (PID={os.getpid()}, provider={self.watcher.provider.name}, 0% GPU)."
+            f"[AigisDaemon] Iniciado (PID={lock_info['pid']}, commit={lock_info['commit']}, "
+            f"provider={self.watcher.provider.name}, 0% GPU)."
         )
 
         loop = asyncio.get_running_loop()
